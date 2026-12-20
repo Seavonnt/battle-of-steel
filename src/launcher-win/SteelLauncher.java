@@ -10,6 +10,8 @@ import java.net.*;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
 import java.security.cert.X509Certificate;
+import java.security.MessageDigest;
+import java.util.zip.*;
 import java.util.*;
 import java.util.List;
 import java.util.concurrent.*;
@@ -23,6 +25,8 @@ public class SteelLauncher {
     static final String API = "https://frp-net.com:13522";
     static final String SITE = "https://frp-net.com:13522/battle-of-steel.html";
     static final String ACCOUNT = "https://frp-net.com:13522/account.html";
+    static final String SEP_GAME_URL = "https://frp-net.com:13522/downloads/win/BattleOfSteel-game-win-v1.3.23.zip";
+    static final String SEP_GAME_SHA = "dc72571ab06347031976607eb53b9e775b1c580325ddc6a54cd7822acc217945";
 
     public static void main(String[] args) throws Exception {
         String snap = null; int page = 0;
@@ -44,8 +48,12 @@ public class SteelLauncher {
         }
         UIManager.setLookAndFeel(UIManager.getSystemLookAndFeelClassName());
         SwingUtilities.invokeLater(() -> {
-            LauncherFrame f = new LauncherFrame();
-            f.setVisible(true);
+            if ("1".equals(System.getenv("STEEL_LAUNCHER_HIDDEN"))) {
+                LauncherPanel p = new LauncherPanel(null, false); p.setSize(1120, 700); p.doLayout();
+            } else {
+                LauncherFrame f = new LauncherFrame();
+                f.setVisible(true);
+            }
         });
     }
 
@@ -95,6 +103,8 @@ public class SteelLauncher {
         Process proc; Thread reader; ProcessBuilder pb;
         String toast = ""; long toastAt = 0;
         boolean showLogs = false;
+        boolean separated = false; Path launcherDir; volatile boolean dlRunning = false; volatile String dlStatus = ""; volatile double dlProgress = 0;
+        Rectangle rGameDir = new Rectangle();
         final ExecutorService pool = Executors.newSingleThreadExecutor(r -> { Thread t = new Thread(r, "steel-net"); t.setDaemon(true); return t; });
         javax.swing.Timer timer;
         // hit rects
@@ -124,6 +134,7 @@ public class SteelLauncher {
             };
             addMouseListener(ma); addMouseMotionListener(ma);
             if (!snapshot) {
+                if ("1".equals(System.getenv("STEEL_AUTO_DOWNLOAD"))) { new javax.swing.Timer(900, e -> { ((javax.swing.Timer) e.getSource()).stop(); downloadGame(); }).start(); }
                 refreshOnline(); if (autoCheck) checkUpdate(); else updatePhase = "idle";
                 timer = new javax.swing.Timer(33, e -> {
                     long now = System.currentTimeMillis();
@@ -140,12 +151,27 @@ public class SteelLauncher {
             }
         }
 
+        Path localAppData() {
+            String la = System.getenv("LOCALAPPDATA");
+            Path base = (la != null && !la.isEmpty()) ? Paths.get(la) : Paths.get(System.getProperty("user.home", "."), "AppData", "Local");
+            return base.resolve("GZL");
+        }
         Path locateGameDir() {
+            Path dir = null;
             try {
                 Path jar = Paths.get(SteelLauncher.class.getProtectionDomain().getCodeSource().getLocation().toURI());
-                Path dir = Files.isDirectory(jar) ? jar : jar.getParent();
-                if (dir != null && Files.exists(dir.resolve("launch.ps1"))) return dir;
+                dir = Files.isDirectory(jar) ? jar : jar.getParent();
             } catch (Exception ignored) {}
+            launcherDir = dir;
+            if (dir != null && Files.exists(dir.resolve("separated.txt"))) {
+                separated = true;
+                String env = System.getenv("STEEL_TEST_GAME_DIR");
+                if (env != null && !env.isEmpty()) return Paths.get(env);
+                Path cfg = localAppData().resolve("launcher-separated.txt");
+                if (Files.exists(cfg)) { String p = readFile(cfg).trim(); if (!p.isEmpty()) return Paths.get(p); }
+                return localAppData().resolve("BattleOfSteel");
+            }
+            if (dir != null && Files.exists(dir.resolve("launch.ps1"))) return dir;
             Path cwd = Paths.get("").toAbsolutePath();
             if (Files.exists(cwd.resolve("launch.ps1"))) return cwd;
             Path exe = Paths.get(System.getProperty("user.dir", ".")).toAbsolutePath();
@@ -312,15 +338,28 @@ public class SteelLauncher {
         static int parseInt(String s) { try { return Integer.parseInt(s.replaceAll("[^0-9]", "")); } catch (Exception e) { return 0; } }
 
         // ---------- actions ----------
+        boolean gameInstalled() { return Files.exists(gameDir.resolve("launch.ps1")) && Files.exists(gameDir.resolve("SteelLauncher.jar")) || Files.exists(gameDir.resolve("launch.ps1")); }
+        void saveSeparatedDir() { if (separated) writeFile(localAppData().resolve("launcher-separated.txt"), gameDir.toString()); }
+        void chooseGameDir() {
+            if (isRunning || dlRunning) return;
+            JFileChooser fc = new JFileChooser(gameDir.toFile());
+            fc.setFileSelectionMode(JFileChooser.DIRECTORIES_ONLY); fc.setDialogTitle("选择游戏目录");
+            if (fc.showOpenDialog(this) == JFileChooser.APPROVE_OPTION) {
+                gameDir = fc.getSelectedFile().toPath(); saveSeparatedDir(); loadConfig(); refreshLocal();
+                status = gameInstalled() ? "游戏目录已切换" : "该目录未找到游戏（需要 launch.ps1）"; lastError = null; repaint();
+            }
+        }
         void toast(String s) { toast = s; toastAt = System.currentTimeMillis(); repaint(); }
         void launchGame() {
             if (isRunning) return;
             if (proc != null) return;
+            if (!gameInstalled()) { if (!dlRunning) downloadGame(); return; }
             applyOptions(); refreshLocal();
             if (!Files.exists(gameDir.resolve("launch.ps1"))) { lastError = "找不到 launch.ps1：" + gameDir; status = "启动失败"; repaint(); return; }
             lastError = null; status = "正在启动游戏…"; logBuf.clear(); logs = new String[0]; isRunning = true; repaint();
             pb = new ProcessBuilder("powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", gameDir.resolve("launch.ps1").toString());
             pb.directory(gameDir.toFile()); pb.redirectErrorStream(true);
+            if (launcherDir != null) { Path rj = launcherDir.resolve("runtime/bin/java.exe"); if (Files.exists(rj)) pb.environment().put("STEEL_JAVA", rj.toString()); }
             try {
                 proc = pb.start();
                 reader = new Thread(() -> {
@@ -349,6 +388,80 @@ public class SteelLauncher {
                 isRunning = false; proc = null; lastError = "启动失败：" + e.getMessage(); status = "启动失败"; repaint();
             }
         }
+        void downloadGame() {
+            if (dlRunning) return;
+            dlRunning = true; dlProgress = 0; dlStatus = "正在连接下载服务器…"; lastError = null; status = dlStatus; repaint();
+            final String urlStr = System.getenv().getOrDefault("STEEL_TEST_GAME_URL", SEP_GAME_URL);
+            final String wantSha = System.getenv().getOrDefault("STEEL_TEST_GAME_SHA", SEP_GAME_SHA);
+            pool.submit(() -> {
+                Path tmp = null;
+                try {
+                    Files.createDirectories(gameDir);
+                    tmp = Files.createTempDirectory("steel-game-dl-");
+                    Path zip = tmp.resolve("game.zip");
+                    HttpURLConnection c;
+                    if (urlStr.startsWith("https")) {
+                        SSLContext sc = SSLContext.getInstance("TLS");
+                        sc.init(null, new TrustManager[]{new X509TrustManager() {
+                            public X509Certificate[] getAcceptedIssuers() { return new X509Certificate[0]; }
+                            public void checkClientTrusted(X509Certificate[] ch, String a) {}
+                            public void checkServerTrusted(X509Certificate[] ch, String a) {}
+                        }}, new java.security.SecureRandom());
+                        HttpsURLConnection hc = (HttpsURLConnection) new URL(urlStr).openConnection();
+                        hc.setSSLSocketFactory(sc.getSocketFactory()); hc.setHostnameVerifier((h, sess) -> true); c = hc;
+                    } else c = (HttpURLConnection) new URL(urlStr).openConnection();
+                    c.setInstanceFollowRedirects(true); c.setConnectTimeout(30000); c.setReadTimeout(60000);
+                    c.setRequestProperty("User-Agent", "SteelLauncher/1.0");
+                    int code = c.getResponseCode(); if (code >= 400) throw new IOException("HTTP " + code);
+                    long total = c.getContentLengthLong(), got = 0; long t0 = System.currentTimeMillis(), last = 0;
+                    MessageDigest md = MessageDigest.getInstance("SHA-256");
+                    try (InputStream in = c.getInputStream(); OutputStream out = Files.newOutputStream(zip)) {
+                        byte[] buf = new byte[1024 * 1024]; int n;
+                        while ((n = in.read(buf)) > 0) {
+                            out.write(buf, 0, n); md.update(buf, 0, n); got += n;
+                            long now = System.currentTimeMillis();
+                            if (now - last > 500) {
+                                last = now; dlProgress = total > 0 ? (double) got / total : 0;
+                                double sec = Math.max(0.001, (now - t0) / 1000.0);
+                                dlStatus = String.format("正在下载游戏本体… %.0f MB%s · %.1f MB/s", got / 1048576.0, total > 0 ? String.format(" / %.0f MB", total / 1048576.0) : "", (got / 1048576.0) / sec);
+                                status = dlStatus; SwingUtilities.invokeLater(this::repaint);
+                            }
+                        }
+                    }
+                    c.disconnect();
+                    StringBuilder hex = new StringBuilder(); for (byte b : md.digest()) hex.append(String.format("%02x", b));
+                    if (!wantSha.isEmpty() && !hex.toString().equalsIgnoreCase(wantSha)) throw new IOException("游戏本体校验失败（SHA256 不匹配）");
+                    dlStatus = "正在解压游戏本体…"; status = dlStatus; SwingUtilities.invokeLater(this::repaint);
+                    extractGameZip(zip, gameDir);
+                    dlRunning = false; dlStatus = ""; dlProgress = 0; status = "游戏已安装 / 已更新"; lastError = null; refreshLocal();
+                    SwingUtilities.invokeLater(() -> { toast("游戏已安装"); repaint(); });
+                } catch (Exception e) {
+                    dlRunning = false; dlStatus = ""; dlProgress = 0;
+                    lastError = "下载游戏失败：" + (e.getMessage() == null ? e.toString() : e.getMessage());
+                    status = "游戏下载失败"; SwingUtilities.invokeLater(this::repaint);
+                } finally { if (tmp != null) deleteTree(tmp.toFile()); }
+            });
+        }
+        static void deleteTree(File f) { try { if (f.isDirectory()) for (File c : f.listFiles()) deleteTree(c); f.delete(); } catch (Exception ignored) {} }
+        void extractGameZip(Path zip, Path target) throws Exception {
+            int count = 0;
+            try (ZipInputStream zin = new ZipInputStream(new BufferedInputStream(Files.newInputStream(zip)), StandardCharsets.UTF_8)) {
+                ZipEntry e; byte[] buf = new byte[1024 * 1024];
+                while ((e = zin.getNextEntry()) != null) {
+                    String name = e.getName();
+                    if (name.startsWith("钢铁战役/")) name = name.substring("钢铁战役/".length());
+                    if (name.isEmpty() || name.endsWith("/")) { zin.closeEntry(); continue; }
+                    if (name.contains("..")) { zin.closeEntry(); continue; }
+                    Path f = target.resolve(name);
+                    boolean preserve = name.startsWith("saves/") || name.startsWith("config/") || name.startsWith("logs/") || name.equals("options.txt");
+                    if (preserve && Files.exists(f)) { zin.closeEntry(); continue; }
+                    if (f.getParent() != null) Files.createDirectories(f.getParent());
+                    try (OutputStream out = Files.newOutputStream(f)) { int n; while ((n = zin.read(buf)) > 0) out.write(buf, 0, n); }
+                    count++; zin.closeEntry();
+                }
+            }
+            if (!Files.exists(target.resolve("launch.ps1"))) throw new IOException("解压后没有找到 launch.ps1");
+        }
         void stopGame() {
             if (proc == null) return;
             status = "正在结束游戏…"; repaint();
@@ -366,7 +479,7 @@ public class SteelLauncher {
             if (rSite != null && rSite.contains(x, y)) { openUrl(SITE); return; }
             if (rAccount != null && rAccount.contains(x, y)) { openUrl(ACCOUNT); return; }
             if (page == 0) {
-                if (rLaunch.contains(x, y)) { if (isRunning) return; launchGame(); return; }
+                if (rLaunch.contains(x, y)) { if (isRunning || dlRunning) return; launchGame(); return; }
                 if (rStop.contains(x, y)) { stopGame(); return; }
                 if (rCheck.contains(x, y)) { checkUpdate(); return; }
                 if (rLogOpen.contains(x, y)) { showLogs = true; repaint(); return; }
@@ -377,6 +490,7 @@ public class SteelLauncher {
                 if (rAuto.contains(x, y)) { autoCheck = !autoCheck; saveConfig(); return; }
                 if (rResPrev.contains(x, y)) { cycleRes(-1); return; }
                 if (rResNext.contains(x, y)) { cycleRes(1); return; }
+                if (rGameDir.contains(x, y)) { chooseGameDir(); return; }
                 if (rRenderGL.contains(x, y)) { setRenderMode("opengl"); return; }
                 if (rRenderDX11.contains(x, y)) { setRenderMode("dx11"); return; }
                 if (rRenderDX12.contains(x, y)) { setRenderMode("dx12"); return; }
@@ -546,19 +660,21 @@ public class SteelLauncher {
             txt(g, "GZL 账号统一登录，资产与战绩由服务端校验发放。", x + 26, 215, 12f, Font.PLAIN, MUTED);
             // launch / stop / check buttons
             rLaunch = new Rectangle(x + 26, 236, 248, 52);
-            boolean lh = in(rLaunch) && !isRunning;
+            boolean hasGame = snapshot || gameInstalled();
+            boolean busy = isRunning || dlRunning;
+            boolean lh = in(rLaunch) && !busy;
             if (isRunning) { rStop = new Rectangle(x + 286, 246, 112, 34); button(g, rStop, "结束游戏", false, in(rStop), false); }
-            button(g, rLaunch, isRunning ? "游戏运行中" : "启动游戏", true, lh, isRunning);
-            if (!isRunning) {
+            String launchLabel = isRunning ? "游戏运行中" : (dlRunning ? "正在下载游戏…" : (hasGame ? "启动游戏" : "下载并安装游戏"));
+            button(g, rLaunch, launchLabel, true, lh, busy);
+            if (!busy) {
                 rCheck = new Rectangle(x + 286, 246, 112, 34); button(g, rCheck, "检查更新", false, in(rCheck), false);
                 // play + chevrons in launch
-                ctxt(g, "▶", x + 78, 268, 12f, Font.PLAIN, C(0xFFF8EC));
-                for (int i = 0; i < 3; i++) { float a = .3f + .55f * Math.max(0, (float) Math.sin(tt * 3.2 - i * .7)); txt(g, "›", x + 236 + i * 8, 268, 14f, Font.BOLD, A(C(0xFFF1CF), a)); }
+                ctxt(g, "▶", x + 62, 268, 12f, Font.PLAIN, C(0xFFF8EC));
+                for (int i = 0; i < 3; i++) { float a = .3f + .55f * Math.max(0, (float) Math.sin(tt * 3.2 - i * .7)); txt(g, "›", x + 228 + i * 8, 268, 14f, Font.BOLD, A(C(0xFFF1CF), a)); }
             }
             // status
-            if (isRunning) { g.setColor(GREEN); g.fillOval(x + 26, 304, 6, 6); }
-            else { g.setColor(DIM); g.fillOval(x + 26, 304, 6, 6); }
-            String st = isRunning ? status : (lastError != null ? status : (status.isEmpty() ? "准备就绪" : status));
+            g.setColor((isRunning || dlRunning) ? GREEN : DIM); g.fillOval(x + 26, 304, 6, 6);
+            String st = dlRunning ? (status.isEmpty() || status.equals("准备就绪") ? "正在下载游戏本体（约 3.7 GB，来自 GZL 服务器）…" : status) : (isRunning ? status : (lastError != null ? status : (!hasGame ? "游戏尚未安装：点击“下载并安装游戏”从 GZL 服务器下载" : (status.isEmpty() ? "准备就绪" : status))));
             txt(g, st, x + 38, 311, 10f, Font.PLAIN, isRunning ? GREEN : DIM);
             if (lastError != null) { rLogOpen = new Rectangle(x + 26, 320, 80, 18); txt(g, "查看日志", x + 30, 333, 10f, Font.BOLD, AMBER); }
             // tank art
@@ -570,7 +686,7 @@ public class SteelLauncher {
                     {"当前账号", username, "GZL 账号 · 游戏内登录", "0"},
                     {"客户端版本", "v" + localVersion, "available".equals(updatePhase) ? "发现新版本 v" + remoteVersion : ("failed".equals(updatePhase) ? "离线 · 无法检查" : ("checking".equals(updatePhase) ? "检查中…" : "已是最新版本")), "available".equals(updatePhase) ? "1" : "2"},
                     {"服务器", onlineCount == null ? "连接中…" : (onlineCount + " 人在线"), "GZL 网关 · 稳定运行", "3"},
-                    {"运行配置", memoryGB + " GB", "OpenGL 原生渲染", "4"}};
+                    {"运行配置", memoryGB + " GB", "DirectX 12 / 可切换", "4"}};
             Color[] tint = {GOLDHI, "available".equals(updatePhase) ? AMBER : GREEN, CYAN, GOLDHI};
             for (int i = 0; i < 4; i++) {
                 int sx = x + i * (sw + gap); panel(g, sx, sy, sw, 66, false);
@@ -584,7 +700,7 @@ public class SteelLauncher {
             panel(g, x, 432, W - x - 22, 168, false);
             txt(g, "▤", x + 16, 458, 11f, Font.PLAIN, GOLD); txt(g, "更新日志", x + 34, 458, 12f, Font.BOLD, TEXT);
             txt(g, "v" + (remoteVersion.isEmpty() ? localVersion : remoteVersion), x + 104, 458, 10f, Font.PLAIN, GOLDHI);
-            String notes = remoteNotes.isEmpty() ? "客户端已就绪。启动后使用 GZL 账号在游戏内登录；所有资产与战绩由服务端校验发放。\n\nWindows 版：双击 启动钢铁战役.bat 打开本启动器，再点击“启动游戏”。" : remoteNotes;
+            String notes = remoteNotes.isEmpty() ? "客户端已就绪。启动后使用 GZL 账号在游戏内登录；所有资产与战绩由服务端校验发放。\n\n启动器与游戏本体已分离：首次点击“下载并安装游戏”从 GZL 服务器下载，之后直接启动。" : remoteNotes;
             g.setFont(font(11.5f, Font.PLAIN)); g.setColor(MUTED);
             int ny = 484, lineH = 22; int maxW = W - x - 60;
             for (String para : notes.split("\n")) {
@@ -693,8 +809,9 @@ public class SteelLauncher {
             String rlabel = resolution.replace("@", " · ").replace(":24", " Hz"); ctxt(g, rlabel, W - 140, y + 23, 11f, Font.PLAIN, TEXT);
             // footer hint & buttons
             txt(g, "启动脚本：launch.ps1 · 游戏目录：" + gameDir, x + 4, 592, 10f, Font.PLAIN, DIM);
-            rSite = new Rectangle(x, 608, 120, 32); button(g, rSite, "官方网站", false, in(rSite), false);
-            rAccount = new Rectangle(x + 132, 608, 120, 32); button(g, rAccount, "账号中心", false, in(rAccount), false);
+            rSite = new Rectangle(x, 608, 110, 32); button(g, rSite, "官方网站", false, in(rSite), false);
+            rAccount = new Rectangle(x + 122, 608, 110, 32); button(g, rAccount, "账号中心", false, in(rAccount), false);
+            rGameDir = new Rectangle(x + 244, 608, 138, 32); button(g, rGameDir, "更改游戏目录…", false, in(rGameDir), false);
         }
         void drawSwitch(Graphics2D g, Rectangle r, boolean on) {
             rr(g, r.x, r.y, r.width, r.height, 11, on ? C(0x1E7A54) : C(0x2C2227)); g.setColor(on ? A(GREEN, .8f) : C(0x5A3A3E)); g.draw(new RoundRectangle2D.Float(r.x, r.y, r.width, r.height, 11, 11));

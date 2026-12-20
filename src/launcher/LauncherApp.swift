@@ -2,9 +2,10 @@ import AppKit
 import WebKit
 import Foundation
 import CoreGraphics
+import CryptoKit
 
 // MARK: - Bridge model (native side)
-final class Bridge: NSObject, URLSessionDelegate {
+final class Bridge: NSObject, URLSessionDelegate, URLSessionDownloadDelegate {
     weak var window: NSWindow?
     weak var webView: WKWebView?
 
@@ -13,8 +14,16 @@ final class Bridge: NSObject, URLSessionDelegate {
     private let defaultManagedGameDir: URL
     private let installPathEnvLocked: Bool
     private let embeddedGameURL: URL?
+    private let separatedMode: Bool
+    private let remoteGameURL: URL?
+    private let remoteGameSHA: String
+    private let gameVersionHint: String
     private var needsInstall = false
     private var isInstalling = false
+    private var installProgress: Double = 0
+    private var gameDLSession: URLSession?
+    private var gameDLTask: URLSessionDownloadTask?
+    private var gameDLWork: DispatchWorkItem?
     private var process: Process?
     private var logs: [String] = []
     private var status = "准备就绪"
@@ -55,6 +64,15 @@ final class Bridge: NSObject, URLSessionDelegate {
 
     override init() {
         let fm = FileManager.default
+        let env = ProcessInfo.processInfo.environment
+        let info = Bundle.main.infoDictionary ?? [:]
+        let sep = ((info["SteelSeparated"] as? Bool) ?? ((info["SteelSeparated"] as? String) == "true"))
+        separatedMode = sep || env["STEEL_SEPARATED"] == "1"
+        let plistURL = (info["SteelGameURL"] as? String) ?? ""
+        let envURL = env["STEEL_TEST_GAME_URL"] ?? ""
+        remoteGameURL = URL(string: envURL.isEmpty ? plistURL : envURL)
+        remoteGameSHA = env["STEEL_TEST_GAME_SHA"] ?? ((info["SteelGameSHA256"] as? String) ?? "")
+        gameVersionHint = (info["SteelGameVersion"] as? String) ?? "1.3.23"
         // 1) 完整客户端安装目录（嵌入启动器时首次安装/更新到这里；可改路径；STEEL_MANAGED_DIR 仅用于测试覆盖）
         let support = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Library/Application Support")
@@ -87,7 +105,7 @@ final class Bridge: NSObject, URLSessionDelegate {
             if fm.fileExists(atPath: c.appendingPathComponent("launch_title.sh").path),
                fm.fileExists(atPath: c.appendingPathComponent("libraries").path) { found = c }
         }
-        if found == nil && !forceEmbedded && embedded == nil {
+        if found == nil && !forceEmbedded && embedded == nil && !separatedMode {
             var candidates: [URL] = []
             candidates.append(Bundle.main.bundleURL.deletingLastPathComponent())
             candidates.append(URL(fileURLWithPath: "/Users/seavont/Desktop/钢铁战役"))
@@ -110,6 +128,11 @@ final class Bridge: NSObject, URLSessionDelegate {
                 let payloadVer = (try? String(contentsOf: emb.appendingPathComponent("config/steel_client_version.txt"), encoding: .utf8))?.split(separator: "\n").first.map(String.init) ?? ""
                 needsInstall = !payloadVer.isEmpty && installedVer != payloadVer
             }
+        } else if separatedMode {
+            // 分离版：启动器只负责启动/管理；游戏本体在安装目录（默认 Application Support，可改），首次由启动器下载
+            gameDir = managed
+            let installed = fm.fileExists(atPath: managed.appendingPathComponent("launch_title.sh").path)
+            needsInstall = !installed
         } else {
             gameDir = URL(fileURLWithPath: "/Users/seavont/Desktop/钢铁战役")
             needsInstall = !fm.fileExists(atPath: gameDir.appendingPathComponent("launch_title.sh").path)
@@ -233,6 +256,14 @@ final class Bridge: NSObject, URLSessionDelegate {
         if autoCheck { checkUpdate() }
         timer = Timer.scheduledTimer(withTimeInterval: 2.0, repeats: true) { [weak self] _ in
             guard let self else { return }
+            if self.separatedMode && !self.isInstalling && !self.isRunning {
+                let was = self.needsInstall
+                self.recomputeNeedsInstall()
+                if was != self.needsInstall {
+                    if !self.needsInstall { self.loadFiles() }
+                    self.pushState()
+                }
+            }
             self.detectRunning()
             self.onlineTick += 1
             if self.onlineTick % 15 == 0 { self.refreshOnline() }
@@ -281,8 +312,12 @@ final class Bridge: NSObject, URLSessionDelegate {
             "defaultManagedDir": defaultManagedGameDir.path,
             "isCustomInstallPath": managedGameDir.standardizedFileURL.path != defaultManagedGameDir.standardizedFileURL.path,
             "installPathEnvLocked": installPathEnvLocked,
-            "canChangeInstallPath": embeddedGameURL != nil && !installPathEnvLocked && !isInstalling && !isRunning && !externalRunning,
-            "hasEmbeddedGame": embeddedGameURL != nil
+            "canChangeInstallPath": (embeddedGameURL != nil || separatedMode) && !installPathEnvLocked && !isInstalling && !isRunning && !externalRunning,
+            "hasEmbeddedGame": embeddedGameURL != nil || separatedMode,
+            "separated": separatedMode,
+            "gameDownloadURL": remoteGameURL?.absoluteString ?? "",
+            "installProgress": installProgress,
+            "gameVersionHint": gameVersionHint
         ]
         if let c = onlineCount { d["onlineCount"] = c }
         if !onlineNames.isEmpty { d["onlineNames"] = onlineNames }
@@ -312,6 +347,8 @@ final class Bridge: NSObject, URLSessionDelegate {
             launch()
         case "install":
             installClient()
+        case "downloadGame":
+            if let u = remoteGameURL { NSWorkspace.shared.open(u) }
         case "chooseInstallPath":
             chooseInstallPath()
         case "resetInstallPath":
@@ -379,13 +416,19 @@ final class Bridge: NSObject, URLSessionDelegate {
 
     /// 重新计算当前安装目录是否需要安装/更新（仅嵌入版 + 当前运行目录=安装目录时）。
     private func recomputeNeedsInstall() {
-        guard let emb = embeddedGameURL, gameDir.standardizedFileURL.path == managedGameDir.standardizedFileURL.path else {
+        guard gameDir.standardizedFileURL.path == managedGameDir.standardizedFileURL.path else {
             needsInstall = false
             return
         }
-        if !installPathHasGame(managedGameDir) { needsInstall = true; return }
-        let installed = versionAt(managedGameDir), payload = versionAt(emb)
-        needsInstall = !payload.isEmpty && installed != payload
+        if let emb = embeddedGameURL {
+            if !installPathHasGame(managedGameDir) { needsInstall = true; return }
+            let installed = versionAt(managedGameDir), payload = versionAt(emb)
+            needsInstall = !payload.isEmpty && installed != payload
+        } else if separatedMode {
+            needsInstall = !installPathHasGame(managedGameDir)
+        } else {
+            needsInstall = false
+        }
     }
 
     private func saveInstallPath() {
@@ -407,7 +450,7 @@ final class Bridge: NSObject, URLSessionDelegate {
     }
 
     func chooseInstallPath() {
-        guard embeddedGameURL != nil else {
+        guard embeddedGameURL != nil || separatedMode else {
             showAlert("当前启动器不含游戏", "只有“启动器完整包”支持更改游戏安装路径。")
             return
         }
@@ -440,7 +483,7 @@ final class Bridge: NSObject, URLSessionDelegate {
     }
 
     func resetInstallPath() {
-        guard embeddedGameURL != nil else { return }
+        guard embeddedGameURL != nil || separatedMode else { return }
         guard !installPathEnvLocked else { return }
         guard !isInstalling, !isRunning, !externalRunning else { return }
         applyInstallPath(target: defaultManagedGameDir, isReset: true)
@@ -529,6 +572,9 @@ final class Bridge: NSObject, URLSessionDelegate {
         if let emb = embeddedGameURL {
             localVersion = versionAt(emb)
             localHash = hashAt(emb)
+        } else if separatedMode {
+            localVersion = gameVersionHint
+            localHash = ""
         }
         recomputeNeedsInstall()
         lastError = nil
@@ -599,36 +645,54 @@ final class Bridge: NSObject, URLSessionDelegate {
         } else { completionHandler(.performDefaultHandling, nil) }
     }
 
-    // MARK: install embedded client
-    /// 启动器内嵌完整客户端时，把 Contents/Resources/game 复制/更新到可写安装目录（保留存档与账号配置）。
+    // MARK: install game
+    /// 仅当目标目录已有存档/配置时才排除，避免新装时丢失默认世界、options 与开线配置；更新时保留用户数据。
+    private func preserveExcludes(for dest: URL) -> [String] {
+        let fm = FileManager.default
+        let items = ["saves/", "logs/", "crash-reports/", "options.txt", "config/gzl_remember.txt", "config/steel_username.txt", "config/steel_profile.json", "config/launcher.json", "config/steel_lineup.txt"]
+        var out: [String] = []
+        for it in items {
+            if fm.fileExists(atPath: dest.appendingPathComponent(it).path) { out += ["--exclude", it] }
+        }
+        out += ["--exclude", ".DS_Store"]
+        return out
+    }
+
+    /// 嵌入版：把 Contents/Resources/game 复制/更新到可写安装目录；分离版：从 GZL 服务器下载游戏本体 zip、校验、解压安装。
     func installClient() {
-        guard !isInstalling, let src = embeddedGameURL else { return }
+        guard !isInstalling else { return }
+        if embeddedGameURL == nil {
+            guard separatedMode, let url = remoteGameURL else { return }
+            isInstalling = true; installProgress = 0; lastError = nil
+            status = "正在连接下载服务器…"
+            pushState()
+            let cfg = URLSessionConfiguration.ephemeral
+            cfg.timeoutIntervalForRequest = 30
+            cfg.timeoutIntervalForResource = 3600
+            cfg.requestCachePolicy = .reloadIgnoringLocalCacheData
+            let s = URLSession(configuration: cfg, delegate: self, delegateQueue: nil)
+            gameDLSession = s
+            let t = s.downloadTask(with: url)
+            gameDLTask = t
+            t.resume()
+            return
+        }
+        guard let src = embeddedGameURL else { return }
         isInstalling = true
         status = "正在安装客户端…"
         lastError = nil
         pushState()
         let dest = managedGameDir
         let fm = FileManager.default
+        let excludes = preserveExcludes(for: dest)
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             var err: String? = nil
             do {
                 try fm.createDirectory(at: dest, withIntermediateDirectories: true)
                 let p = Process()
                 p.executableURL = URL(fileURLWithPath: "/usr/bin/rsync")
-                p.arguments = [
-                    "-a", "--delete",
-                    "--exclude", "saves/",
-                    "--exclude", "logs/",
-                    "--exclude", "crash-reports/",
-                    "--exclude", "options.txt",
-                    "--exclude", "config/gzl_remember.txt",
-                    "--exclude", "config/steel_username.txt",
-                    "--exclude", "config/steel_profile.json",
-                    "--exclude", "config/launcher.json",
-                    "--exclude", "config/steel_lineup.txt",
-                    "--exclude", ".DS_Store",
-                    src.path + "/", dest.path + "/"
-                ]
+                let rsArgs = ["-a", "--delete"] + excludes + [src.path + "/", dest.path + "/"]
+                p.arguments = rsArgs
                 let errPipe = Pipe()
                 p.standardError = errPipe
                 p.standardOutput = FileHandle.nullDevice
@@ -657,6 +721,128 @@ final class Bridge: NSObject, URLSessionDelegate {
                     self.loadFiles()
                     self.pushState()
                 }
+            }
+        }
+    }
+
+    // MARK: separated download
+    private var dlLastPush = Date.distantPast
+    func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didWriteData bytesWritten: Int64, totalBytesWritten: Int64, totalBytesExpectedToWrite: Int64) {
+        guard session === gameDLSession else { return }
+        if totalBytesExpectedToWrite > 0 {
+            installProgress = min(0.72, 0.72 * Double(totalBytesWritten) / Double(totalBytesExpectedToWrite))
+        }
+        let now = Date()
+        if now.timeIntervalSince(dlLastPush) > 0.5 {
+            dlLastPush = now
+            let got = Double(totalBytesWritten) / 1_048_576.0
+            let total = totalBytesExpectedToWrite > 0 ? String(format: " / %.0f MB", Double(totalBytesExpectedToWrite) / 1_048_576.0) : ""
+            status = String(format: "正在下载游戏本体… %.0f MB%@", got, total)
+            pushState(force: false)
+        }
+    }
+
+    func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didFinishDownloadingTo location: URL) {
+        guard session === gameDLSession else { return }
+        let fm = FileManager.default
+        let tmp = fm.temporaryDirectory.appendingPathComponent("steel-game-\(UUID().uuidString)", isDirectory: true)
+        do {
+            try fm.createDirectory(at: tmp, withIntermediateDirectories: true)
+            let zip = tmp.appendingPathComponent("game.zip")
+            try fm.moveItem(at: location, to: zip)
+            gameDLSession?.finishTasksAndInvalidate()
+            gameDLSession = nil
+            status = "正在校验游戏本体…"
+            installProgress = 0.74
+            pushState()
+            DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+                self?.finishSeparatedInstall(zip: zip, tmp: tmp)
+            }
+        } catch {
+            DispatchQueue.main.async { self.failSeparated("保存下载文件失败：\(error.localizedDescription)") }
+        }
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        guard session === gameDLSession else { return }
+        if let error {
+            let ns = error as NSError
+            if ns.domain == NSURLErrorDomain && ns.code == NSURLErrorCancelled { return }
+            DispatchQueue.main.async { self.failSeparated("下载游戏失败：\(error.localizedDescription)\n可检查网络或系统代理后重试。") }
+        }
+    }
+
+    private func failSeparated(_ msg: String) {
+        gameDLSession?.invalidateAndCancel(); gameDLSession = nil; gameDLTask = nil
+        isInstalling = false; installProgress = 0; needsInstall = true
+        lastError = msg; status = "游戏下载失败"
+        pushState()
+    }
+
+    private func sha256File(_ url: URL) -> String {
+        var h = SHA256()
+        if let fh = try? FileHandle(forReadingFrom: url) {
+            while true {
+                let d = (try? fh.read(upToCount: 4 * 1024 * 1024)) ?? Data()
+                if d.isEmpty { break }
+                h.update(data: d)
+            }
+            try? fh.close()
+        }
+        return h.finalize().map { String(format: "%02x", $0) }.joined()
+    }
+
+    /// 分离版：校验 zip → ditto 解压 → rsync 到安装目录（保留存档/配置/账号）。
+    private func finishSeparatedInstall(zip: URL, tmp: URL) {
+        let fm = FileManager.default
+        let dest = managedGameDir
+        var err: String? = nil
+        DispatchQueue.main.async { self.status = "正在校验游戏本体…"; self.installProgress = 0.76; self.pushState() }
+        do {
+            if !remoteGameSHA.isEmpty {
+                let h = sha256File(zip)
+                if h.lowercased() != remoteGameSHA.lowercased() {
+                    err = "游戏本体校验失败（SHA256 不匹配），请重试或联系作者。"
+                    throw NSError(domain: "steel", code: 1, userInfo: [NSLocalizedDescriptionKey: err!])
+                }
+            }
+            DispatchQueue.main.async { self.status = "正在解压游戏本体…"; self.installProgress = 0.84; self.pushState() }
+            let out = tmp.appendingPathComponent("extract", isDirectory: true)
+            try fm.createDirectory(at: out, withIntermediateDirectories: true)
+            let p = Process()
+            p.executableURL = URL(fileURLWithPath: "/usr/bin/ditto")
+            p.arguments = ["-x", "-k", zip.path, out.path]
+            try p.run(); p.waitUntilExit()
+            if p.terminationStatus != 0 { throw NSError(domain: "steel", code: 2, userInfo: [NSLocalizedDescriptionKey: "解压失败（ditto 退出码 \(p.terminationStatus)）"]) }
+            var src = out
+            let nested = out.appendingPathComponent("钢铁战役", isDirectory: true)
+            if fm.fileExists(atPath: nested.appendingPathComponent("launch_title.sh").path) { src = nested }
+            guard fm.fileExists(atPath: src.appendingPathComponent("launch_title.sh").path) else {
+                throw NSError(domain: "steel", code: 3, userInfo: [NSLocalizedDescriptionKey: "解压后没有找到游戏启动脚本"])
+            }
+            DispatchQueue.main.async { self.status = "正在安装游戏文件…"; self.installProgress = 0.90; self.pushState() }
+            try fm.createDirectory(at: dest, withIntermediateDirectories: true)
+            let r = Process()
+            r.executableURL = URL(fileURLWithPath: "/usr/bin/rsync")
+            r.arguments = ["-a", "--delete"] + self.preserveExcludes(for: dest) + [src.path + "/", dest.path + "/"]
+            let ep = Pipe(); r.standardError = ep; r.standardOutput = FileHandle.nullDevice; r.standardInput = FileHandle.nullDevice
+            try r.run(); r.waitUntilExit()
+            if r.terminationStatus != 0 {
+                let msg = String(data: ep.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
+                throw NSError(domain: "steel", code: 4, userInfo: [NSLocalizedDescriptionKey: "复制游戏文件失败（\(r.terminationStatus)）\(msg.prefix(80))"])
+            }
+        } catch {
+            err = (error as NSError).localizedDescription
+        }
+        try? fm.removeItem(at: tmp)
+        DispatchQueue.main.async {
+            self.isInstalling = false; self.installProgress = 0; self.gameDLTask = nil
+            if let err {
+                self.needsInstall = true; self.lastError = "安装失败：" + err; self.status = "游戏安装失败"; self.pushState()
+            } else {
+                self.gameDir = dest; self.needsInstall = false
+                self.status = "游戏已安装 / 已更新"
+                self.loadFiles(); self.pushState()
             }
         }
     }
