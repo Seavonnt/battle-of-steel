@@ -4,6 +4,21 @@ import Foundation
 import CoreGraphics
 import CryptoKit
 
+// MARK: - Launcher accounts (本机保存的 GZL 登录账号；token 只留在 Swift 侧，不下发给界面 JS)
+struct LauncherAccount: Codable {
+    var id: String          // email 小写；没有 email 时用 username 小写
+    var username: String
+    var email: String
+    var token: String
+    var expiresAt: Double   // unix 秒；0 表示服务端未返回
+    var updatedAt: Double   // 本机保存/刷新该 token 的时间（unix 秒）
+}
+
+struct LauncherAccountStore: Codable {
+    var currentId: String?
+    var accounts: [LauncherAccount]
+}
+
 // MARK: - Bridge model (native side)
 final class Bridge: NSObject, URLSessionDelegate, URLSessionDownloadDelegate {
     weak var window: NSWindow?
@@ -15,6 +30,8 @@ final class Bridge: NSObject, URLSessionDelegate, URLSessionDownloadDelegate {
     private let installPathEnvLocked: Bool
     private let embeddedGameURL: URL?
     private let separatedMode: Bool
+    private let devMode: Bool
+    private let devDefaultGameDir: URL
     private let remoteGameURL: URL?
     private let remoteGameSHA: String
     private let gameVersionHint: String
@@ -55,10 +72,25 @@ final class Bridge: NSObject, URLSessionDelegate, URLSessionDownloadDelegate {
     private var dragStartMouse = NSPoint.zero
     private var dragStartOrigin = NSPoint.zero
 
+    // 账号状态（只存在于启动器进程内 + launcher-accounts.json；token 不进入 stateDict）
+    private var accounts: [LauncherAccount] = []
+    private var currentAccountId: String? = nil
+    private(set) var accountBusy = false
+    private var accountError: String? = nil
+
     private lazy var session: URLSession = {
         let cfg = URLSessionConfiguration.ephemeral
         cfg.timeoutIntervalForRequest = 9
         cfg.timeoutIntervalForResource = 12
+        return URLSession(configuration: cfg, delegate: self, delegateQueue: nil)
+    }()
+
+    /// 登录请求专用会话（比版本/在线人数轮询的超时略长，不影响现有请求）。
+    private lazy var authSession: URLSession = {
+        let cfg = URLSessionConfiguration.ephemeral
+        cfg.timeoutIntervalForRequest = 15
+        cfg.timeoutIntervalForResource = 20
+        cfg.requestCachePolicy = .reloadIgnoringLocalCacheData
         return URLSession(configuration: cfg, delegate: self, delegateQueue: nil)
     }()
 
@@ -68,6 +100,13 @@ final class Bridge: NSObject, URLSessionDelegate, URLSessionDownloadDelegate {
         let info = Bundle.main.infoDictionary ?? [:]
         let sep = ((info["SteelSeparated"] as? Bool) ?? ((info["SteelSeparated"] as? String) == "true"))
         separatedMode = sep || env["STEEL_SEPARATED"] == "1"
+        let embeddedLocal: URL? = {
+            let g = Bundle.main.resourceURL?.appendingPathComponent("game", isDirectory: true)
+            guard let g, fm.fileExists(atPath: g.appendingPathComponent("launch_title.sh").path) else { return nil }
+            return g
+        }()
+        devMode = !separatedMode && embeddedLocal == nil
+        devDefaultGameDir = URL(fileURLWithPath: "/Users/seavont/Desktop/钢铁战役")
         let plistURL = (info["SteelGameURL"] as? String) ?? ""
         let envURL = env["STEEL_TEST_GAME_URL"] ?? ""
         remoteGameURL = URL(string: envURL.isEmpty ? plistURL : envURL)
@@ -89,11 +128,7 @@ final class Bridge: NSObject, URLSessionDelegate, URLSessionDownloadDelegate {
         managedGameDir = managed
         installPathEnvLocked = pathLocked
         // 2) 启动器内嵌的完整客户端（Contents/Resources/game）
-        let resGame = Bundle.main.resourceURL?.appendingPathComponent("game", isDirectory: true)
-        let embedded: URL? = {
-            guard let g = resGame, fm.fileExists(atPath: g.appendingPathComponent("launch_title.sh").path) else { return nil }
-            return g
-        }()
+        let embedded: URL? = embeddedLocal
         embeddedGameURL = embedded
         // 3) 游戏目录：
         //    - 嵌入版（发布给玩家）：始终使用安装目录（默认 Application Support，可改）；不因为本机还放着开发目录就绕过安装/路径设置
@@ -104,6 +139,13 @@ final class Bridge: NSObject, URLSessionDelegate, URLSessionDownloadDelegate {
             let c = URL(fileURLWithPath: eg)
             if fm.fileExists(atPath: c.appendingPathComponent("launch_title.sh").path),
                fm.fileExists(atPath: c.appendingPathComponent("libraries").path) { found = c }
+        }
+        if found == nil && !forceEmbedded && embedded == nil && !separatedMode {
+            if let saved = UserDefaults.standard.string(forKey: "steelDevGameDir"), saved.hasPrefix("/") {
+                let c = URL(fileURLWithPath: saved)
+                if fm.fileExists(atPath: c.appendingPathComponent("launch_title.sh").path),
+                   fm.fileExists(atPath: c.appendingPathComponent("libraries").path) { found = c }
+            }
         }
         if found == nil && !forceEmbedded && embedded == nil && !separatedMode {
             var candidates: [URL] = []
@@ -138,6 +180,7 @@ final class Bridge: NSObject, URLSessionDelegate, URLSessionDownloadDelegate {
             needsInstall = !fm.fileExists(atPath: gameDir.appendingPathComponent("launch_title.sh").path)
         }
         super.init()
+        loadAccounts()
         buildDisplayModes()
         loadFiles()
     }
@@ -166,6 +209,27 @@ final class Bridge: NSObject, URLSessionDelegate, URLSessionDownloadDelegate {
     var configURL: URL { gameDir.appendingPathComponent("config/launcher.json") }
     var versionURL: URL { gameDir.appendingPathComponent("config/steel_client_version.txt") }
     var loginScriptURL: URL { gameDir.appendingPathComponent("launch_title.sh") }
+
+    /// 账号保存位置：~/Library/Application Support/GZL/launcher-accounts.json（0600）。
+    /// 可用 STEEL_ACCOUNTS_FILE 指向别的文件，便于本地测试而不碰真实账号。
+    private var accountsURL: URL {
+        if let p = ProcessInfo.processInfo.environment["STEEL_ACCOUNTS_FILE"], !p.isEmpty {
+            return URL(fileURLWithPath: p)
+        }
+        let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Library/Application Support")
+        return support.appendingPathComponent("GZL/launcher-accounts.json")
+    }
+
+    /// 登录接口（默认 GZL 网关；STEEL_AUTH_BASE_URL 可指向本地测试服务）。
+    private var loginURL: URL? {
+        var base = ProcessInfo.processInfo.environment["STEEL_AUTH_BASE_URL"] ?? "https://frp-net.com:13522"
+        while base.hasSuffix("/") { base.removeLast() }
+        return URL(string: base + "/api/auth/launcher/login")
+    }
+
+    /// 游戏标题界面读取的免登录会话文件（<gameDir>/config/steel_launcher_session.json）。
+    private var sessionURL: URL { gameDir.appendingPathComponent("config/steel_launcher_session.json") }
 
     func loadFiles() {
         if let u = try? String(contentsOf: gameDir.appendingPathComponent("config/steel_username.txt"), encoding: .utf8)
@@ -197,6 +261,9 @@ final class Bridge: NSObject, URLSessionDelegate, URLSessionDownloadDelegate {
                 fullscreenResolution = (displayModes.first?["value"] as? String) ?? fullscreenResolution
             }
         }
+        // 启动/切换游戏目录/安装更新后同步免登录会话：
+        // 已登录 → 写入当前账号；未登录 → 删除可能残留的旧会话文件（避免游戏自动登录到旧账号）。
+        _ = syncSessionFile()
     }
 
     private var optionsURL: URL { gameDir.appendingPathComponent("options.txt") }
@@ -282,8 +349,16 @@ final class Bridge: NSObject, URLSessionDelegate, URLSessionDownloadDelegate {
     // MARK: state → JS
     func stateDict() -> [String: Any] {
         refreshVersionFromDisk()
+        let current = currentAccount
         var d: [String: Any] = [
-            "username": username,
+            "username": current?.username ?? username,
+            "loggedIn": current != nil,
+            "accountEmail": current?.email ?? "",
+            "accounts": accounts.map { a -> [String: Any] in
+                ["id": a.id, "username": a.username, "email": a.email, "current": a.id == currentAccountId]
+            },
+            "accountBusy": accountBusy,
+            "accountError": accountError ?? "",
             "localVersion": localVersion,
             "localHash": localHash,
             "remoteVersion": remoteVersion,
@@ -308,12 +383,13 @@ final class Bridge: NSObject, URLSessionDelegate, URLSessionDownloadDelegate {
             "launchStartedAt": launchStartedAt ?? 0,
             "needsInstall": needsInstall,
             "isInstalling": isInstalling,
-            "managedGameDir": managedGameDir.path,
-            "defaultManagedDir": defaultManagedGameDir.path,
-            "isCustomInstallPath": managedGameDir.standardizedFileURL.path != defaultManagedGameDir.standardizedFileURL.path,
+            "managedGameDir": devMode ? gameDir.path : managedGameDir.path,
+            "defaultManagedDir": devMode ? devDefaultGameDir.path : defaultManagedGameDir.path,
+            "isCustomInstallPath": devMode ? (gameDir.standardizedFileURL.path != devDefaultGameDir.standardizedFileURL.path) : (managedGameDir.standardizedFileURL.path != defaultManagedGameDir.standardizedFileURL.path),
             "installPathEnvLocked": installPathEnvLocked,
-            "canChangeInstallPath": (embeddedGameURL != nil || separatedMode) && !installPathEnvLocked && !isInstalling && !isRunning && !externalRunning,
-            "hasEmbeddedGame": embeddedGameURL != nil || separatedMode,
+            "canChangeInstallPath": (embeddedGameURL != nil || separatedMode || devMode) && !installPathEnvLocked && !isInstalling && !isRunning && !externalRunning,
+            "hasEmbeddedGame": embeddedGameURL != nil || separatedMode || devMode,
+            "devMode": devMode,
             "separated": separatedMode,
             "gameDownloadURL": remoteGameURL?.absoluteString ?? "",
             "installProgress": installProgress,
@@ -392,7 +468,307 @@ final class Bridge: NSObject, URLSessionDelegate, URLSessionDownloadDelegate {
             break
         case "clearLogs":
             logs.removeAll(); pushState()
+        case "accountLogin":
+            loginAccount(account: (body["account"] as? String) ?? "", password: (body["password"] as? String) ?? "")
+        case "accountSwitch":
+            switchAccount(id: (body["id"] as? String) ?? "")
+        case "accountLogout":
+            logoutAccount()
+        case "accountRemove":
+            removeAccount(id: (body["id"] as? String) ?? "")
         default: break
+        }
+    }
+
+    // MARK: accounts (启动器内 GZL 登录 / 多账号切换 / 免登录会话)
+    private var currentAccount: LauncherAccount? {
+        guard let id = currentAccountId else { return nil }
+        return accounts.first { $0.id == id }
+    }
+
+    /// 持久化 id：email 小写优先，没有 email 用 username 小写。
+    private func makeAccountId(email: String, username: String, fallback: String) -> String {
+        let e = email.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if !e.isEmpty { return e }
+        let u = username.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if !u.isEmpty { return u }
+        return fallback.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    }
+
+    private func loadAccounts() {
+        guard let data = try? Data(contentsOf: accountsURL),
+              let store = try? JSONDecoder().decode(LauncherAccountStore.self, from: data) else {
+            accounts = []
+            currentAccountId = nil
+            return
+        }
+        var seen = Set<String>()
+        accounts = store.accounts.filter { a in
+            guard !a.id.isEmpty, !a.token.isEmpty else { return false }
+            return seen.insert(a.id).inserted
+        }
+        if let cid = store.currentId, accounts.contains(where: { $0.id == cid }) {
+            currentAccountId = cid
+        } else {
+            currentAccountId = nil
+        }
+    }
+
+    @discardableResult
+    private func saveAccounts() -> Bool {
+        let fm = FileManager.default
+        let url = accountsURL
+        do {
+            try fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            let enc = JSONEncoder()
+            enc.outputFormatting = [.prettyPrinted, .sortedKeys]
+            let data = try enc.encode(LauncherAccountStore(currentId: currentAccountId, accounts: accounts))
+            try data.write(to: url, options: .atomic)
+            try? fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+            return true
+        } catch {
+            return false
+        }
+    }
+
+    /// 把当前账号写入 <gameDir>/config/steel_launcher_session.json；未登录时删除残留会话。
+    /// 返回 nil 表示成功，否则为失败原因（不包含 token）。
+    @discardableResult
+    private func syncSessionFile() -> String? {
+        let fm = FileManager.default
+        let url = sessionURL
+        guard let acc = currentAccount else {
+            if fm.fileExists(atPath: url.path) {
+                do { try fm.removeItem(at: url) } catch { return "删除会话文件失败：" + error.localizedDescription }
+            }
+            return nil
+        }
+        do {
+            try fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            let payload: [String: Any] = [
+                "token": acc.token,
+                "username": acc.username,
+                "email": acc.email,
+                "updatedAt": Int(Date().timeIntervalSince1970)
+            ]
+            let data = try JSONSerialization.data(withJSONObject: payload, options: [.prettyPrinted, .sortedKeys])
+            try data.write(to: url, options: .atomic)
+            try? fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+            return nil
+        } catch {
+            // 写入失败时清掉旧会话，避免游戏读到上一个账号/过期 token 自动登录到错误账号
+            try? fm.removeItem(at: url)
+            return "写入会话文件失败：" + error.localizedDescription
+        }
+    }
+
+    /// 账号操作统一入口：先推送 accountBusy=true，至少保持 0.15s 再结束。
+    /// 这样界面能可靠看到 busy 状态（用于禁用提交与判断操作完成），不会漏掉同步操作的状态推送。
+    private func beginAccountAction() -> Double {
+        accountBusy = true
+        accountError = nil
+        pushState()
+        return Date().timeIntervalSince1970
+    }
+
+    private func finishAccountAction(startedAt: Double, _ work: @escaping () -> Void) {
+        let remain = max(0.0, 0.15 - (Date().timeIntervalSince1970 - startedAt))
+        DispatchQueue.main.asyncAfter(deadline: .now() + remain) { [weak self] in
+            guard let self else { return }
+            work()
+            self.accountBusy = false
+            self.pushState()
+        }
+    }
+
+    /// POST /api/auth/launcher/login；密码只用于本次请求，不落盘、不写日志。
+    func loginAccount(account rawAccount: String, password: String) {
+        guard !accountBusy else { return }
+        let startedAt = beginAccountAction()
+        let accountInput = rawAccount.trimmingCharacters(in: .whitespacesAndNewlines)
+        if accountInput.isEmpty {
+            finishAccountAction(startedAt: startedAt) { self.accountError = "请输入邮箱或用户名" }
+            return
+        }
+        if password.isEmpty {
+            finishAccountAction(startedAt: startedAt) { self.accountError = "请输入密码" }
+            return
+        }
+        guard let url = loginURL else {
+            finishAccountAction(startedAt: startedAt) { self.accountError = "登录服务地址配置无效" }
+            return
+        }
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.timeoutInterval = 15
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.setValue("application/json", forHTTPHeaderField: "Accept")
+        do {
+            req.httpBody = try JSONSerialization.data(withJSONObject: ["account": accountInput, "password": password])
+        } catch {
+            finishAccountAction(startedAt: startedAt) { self.accountError = "无法构造登录请求，请稍后重试" }
+            return
+        }
+        authSession.dataTask(with: req) { [weak self] data, response, error in
+            guard let self else { return }
+            DispatchQueue.main.async {
+                self.finishAccountAction(startedAt: startedAt) {
+                    self.applyLoginResponse(data: data, response: response, error: error, fallbackAccount: accountInput)
+                }
+            }
+        }.resume()
+    }
+
+    private func jsonObject(_ data: Data?) -> [String: Any]? {
+        guard let data, let obj = try? JSONSerialization.jsonObject(with: data) else { return nil }
+        return obj as? [String: Any]
+    }
+
+    /// 处理登录响应：成功则保存/更新账号、设为当前账号、写会话；失败直接展示服务端 error 文案。
+    private func applyLoginResponse(data: Data?, response: URLResponse?, error: Error?, fallbackAccount: String) {
+        if let error {
+            let ns = error as NSError
+            if ns.domain == NSURLErrorDomain {
+                switch ns.code {
+                case NSURLErrorTimedOut:
+                    accountError = "连接 GZL 登录服务超时，请稍后重试"
+                case NSURLErrorNotConnectedToInternet, NSURLErrorNetworkConnectionLost, NSURLErrorCannotFindHost,
+                     NSURLErrorCannotConnectToHost, NSURLErrorDNSLookupFailed, NSURLErrorSecureConnectionFailed:
+                    accountError = "无法连接 GZL 登录服务，请检查网络后重试"
+                default:
+                    accountError = "登录失败：" + error.localizedDescription
+                }
+            } else {
+                accountError = "登录失败：" + error.localizedDescription
+            }
+            return
+        }
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        let obj = jsonObject(data)
+        let ok = (obj?["ok"] as? Bool) ?? false
+        if (200...299).contains(status), ok, let token = obj?["token"] as? String, !token.isEmpty {
+            let accObj = obj?["account"] as? [String: Any] ?? [:]
+            let serverUsername = ((accObj["username"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let serverEmail = ((accObj["email"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let fallbackName: String = {
+                if let at = fallbackAccount.firstIndex(of: "@") { return String(fallbackAccount[..<at]) }
+                return fallbackAccount
+            }()
+            let username = serverUsername.isEmpty ? (fallbackName.isEmpty ? fallbackAccount : fallbackName) : serverUsername
+            let email = serverEmail
+            let id = makeAccountId(email: email, username: username, fallback: fallbackAccount)
+            guard !id.isEmpty else {
+                accountError = "登录响应缺少账号信息，请稍后重试"
+                return
+            }
+            var expiresAt: Double = 0
+            if let n = obj?["expiresAt"] as? NSNumber { expiresAt = n.doubleValue }
+            else if let s = obj?["expiresAt"] as? String, let d = Double(s) { expiresAt = d }
+            let now = Date().timeIntervalSince1970
+            let acc = LauncherAccount(id: id, username: username, email: email, token: token, expiresAt: expiresAt, updatedAt: now)
+            if let idx = accounts.firstIndex(where: { $0.id == id }) {
+                accounts[idx] = acc
+            } else {
+                accounts.append(acc)
+            }
+            currentAccountId = id
+            accountError = nil
+            let sessionErr = syncSessionFile()
+            let saved = saveAccounts()
+            if let sessionErr {
+                accountError = "已登录，但写入游戏免登录会话失败：" + sessionErr
+            } else if !saved {
+                accountError = "已登录，但保存本地账号列表失败，请检查磁盘权限"
+            }
+            return
+        }
+        let serverMsg = (obj?["error"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if !serverMsg.isEmpty {
+            accountError = serverMsg
+            return
+        }
+        let altMsg = (obj?["message"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if !altMsg.isEmpty {
+            accountError = altMsg
+            return
+        }
+        switch status {
+        case 400, 401:
+            accountError = "邮箱/用户名或密码错误"
+        case 403:
+            accountError = "该账号暂时无法登录，请稍后重试"
+        case 429:
+            accountError = "尝试次数过多，请稍后再试"
+        case 500...599:
+            accountError = "登录服务暂时不可用，请稍后重试"
+        case 0:
+            accountError = "登录失败：服务端未返回有效响应"
+        default:
+            accountError = "登录失败（HTTP \(status)）"
+        }
+    }
+
+    /// 切换到已保存账号：不需要密码，立即改写当前账号与游戏免登录会话文件。
+    func switchAccount(id rawId: String) {
+        guard !accountBusy else { return }
+        let startedAt = beginAccountAction()
+        let id = rawId.trimmingCharacters(in: .whitespacesAndNewlines)
+        finishAccountAction(startedAt: startedAt) {
+            guard let idx = self.accounts.firstIndex(where: { $0.id == id }) else {
+                self.accountError = "找不到该已保存账号，请重新登录"
+                return
+            }
+            self.currentAccountId = self.accounts[idx].id
+            self.accountError = nil
+            let sessionErr = self.syncSessionFile()
+            let saved = self.saveAccounts()
+            if let sessionErr {
+                self.accountError = "已切换账号，但写入游戏免登录会话失败：" + sessionErr
+            } else if !saved {
+                self.accountError = "已切换账号，但保存本地账号列表失败，请检查磁盘权限"
+            }
+        }
+    }
+
+    /// 退出当前账号：清除当前账号并删除 session 文件；已保存账号列表保留（便于下次免密切换）。
+    func logoutAccount() {
+        guard !accountBusy else { return }
+        let startedAt = beginAccountAction()
+        finishAccountAction(startedAt: startedAt) {
+            self.currentAccountId = nil
+            self.accountError = nil
+            let sessionErr = self.syncSessionFile()
+            let saved = self.saveAccounts()
+            if let sessionErr {
+                self.accountError = "已退出当前账号，但删除游戏会话文件失败：" + sessionErr
+            } else if !saved {
+                self.accountError = "已退出当前账号，但保存本地账号列表失败，请检查磁盘权限"
+            }
+        }
+    }
+
+    /// 删除已保存账号（若删除的是当前账号，同时退出并删除 session 文件）。
+    func removeAccount(id rawId: String) {
+        guard !accountBusy else { return }
+        let startedAt = beginAccountAction()
+        let id = rawId.trimmingCharacters(in: .whitespacesAndNewlines)
+        finishAccountAction(startedAt: startedAt) {
+            guard let idx = self.accounts.firstIndex(where: { $0.id == id }) else {
+                self.accountError = "找不到该已保存账号"
+                return
+            }
+            let wasCurrent = (self.currentAccountId == self.accounts[idx].id)
+            self.accounts.remove(at: idx)
+            if wasCurrent { self.currentAccountId = nil }
+            self.accountError = nil
+            var sessionErr: String? = nil
+            if wasCurrent { sessionErr = self.syncSessionFile() }
+            let saved = self.saveAccounts()
+            if let sessionErr {
+                self.accountError = "已删除账号，但删除游戏会话文件失败：" + sessionErr
+            } else if !saved {
+                self.accountError = "已删除账号，但保存本地账号列表失败，请检查磁盘权限"
+            }
         }
     }
 
@@ -450,6 +826,28 @@ final class Bridge: NSObject, URLSessionDelegate, URLSessionDownloadDelegate {
     }
 
     func chooseInstallPath() {
+        if devMode {
+            guard !isRunning, !externalRunning, !isInstalling else { return }
+            let panel = NSOpenPanel()
+            panel.canChooseDirectories = true; panel.canChooseFiles = false; panel.allowsMultipleSelection = false; panel.canCreateDirectories = false
+            panel.prompt = "选择此目录"; panel.message = "选择本机已有的钢铁战役游戏目录（需包含 launch_title.sh 与 libraries）"
+            panel.directoryURL = gameDir.deletingLastPathComponent()
+            let finish: (NSApplication.ModalResponse) -> Void = { [weak self] resp in
+                guard let self, resp == .OK, let url = panel.url else { return }
+                let target = url.standardizedFileURL
+                guard self.installPathHasGame(target) else {
+                    self.showAlert("不是有效的游戏目录", "该目录需要包含 launch_title.sh 与 libraries（即完整游戏本体）。")
+                    return
+                }
+                self.gameDir = target
+                UserDefaults.standard.set(target.path, forKey: "steelDevGameDir")
+                self.loadFiles()
+                self.lastError = nil; self.status = "游戏目录已切换"
+                self.pushState()
+            }
+            if let w = window { panel.beginSheetModal(for: w, completionHandler: finish) } else { finish(panel.runModal()) }
+            return
+        }
         guard embeddedGameURL != nil || separatedMode else {
             showAlert("当前启动器不含游戏", "只有“启动器完整包”支持更改游戏安装路径。")
             return
@@ -483,6 +881,13 @@ final class Bridge: NSObject, URLSessionDelegate, URLSessionDownloadDelegate {
     }
 
     func resetInstallPath() {
+        if devMode {
+            guard !isRunning, !externalRunning, !isInstalling else { return }
+            UserDefaults.standard.removeObject(forKey: "steelDevGameDir")
+            if installPathHasGame(devDefaultGameDir) { gameDir = devDefaultGameDir }
+            loadFiles(); lastError = nil; status = "已恢复默认游戏目录"; pushState()
+            return
+        }
         guard embeddedGameURL != nil || separatedMode else { return }
         guard !installPathEnvLocked else { return }
         guard !isInstalling, !isRunning, !externalRunning else { return }
@@ -569,6 +974,7 @@ final class Bridge: NSObject, URLSessionDelegate, URLSessionDownloadDelegate {
         managedGameDir = target
         saveInstallPath()
         gameDir = target
+        _ = syncSessionFile()
         if let emb = embeddedGameURL {
             localVersion = versionAt(emb)
             localHash = hashAt(emb)
@@ -649,11 +1055,13 @@ final class Bridge: NSObject, URLSessionDelegate, URLSessionDownloadDelegate {
     /// 仅当目标目录已有存档/配置时才排除，避免新装时丢失默认世界、options 与开线配置；更新时保留用户数据。
     private func preserveExcludes(for dest: URL) -> [String] {
         let fm = FileManager.default
-        let items = ["saves/", "logs/", "crash-reports/", "options.txt", "config/gzl_remember.txt", "config/steel_username.txt", "config/steel_profile.json", "config/launcher.json", "config/steel_lineup.txt"]
+        let items = ["saves/", "logs/", "crash-reports/", "options.txt", "config/gzl_remember.txt", "config/steel_username.txt", "config/steel_profile.json", "config/launcher.json", "config/steel_lineup.txt", "config/steel_launcher_session.json"]
         var out: [String] = []
         for it in items {
             if fm.fileExists(atPath: dest.appendingPathComponent(it).path) { out += ["--exclude", it] }
         }
+        // 启动器登录会话永远不随发布包安装/覆盖，更新时也不能删除本机已写入的会话
+        out += ["--exclude", "config/steel_launcher_session.json"]
         out += ["--exclude", ".DS_Store"]
         return out
     }
@@ -864,6 +1272,10 @@ final class Bridge: NSObject, URLSessionDelegate, URLSessionDownloadDelegate {
         lastError = nil
         applyDisplayOptions()
         logs.removeAll()
+        // 启动前同步免登录会话（必须在脚本运行前完成）：已登录写当前账号，未登录清掉残留会话。
+        if let sessionErr = syncSessionFile() {
+            appendLog("[steel-launcher] 警告：写入登录会话失败（\(sessionErr)），游戏将显示登录界面\n")
+        }
         status = "正在启动游戏…"
         launchStartedAt = Date().timeIntervalSince1970
         pushState()
@@ -1014,8 +1426,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
             if let pi = CommandLine.arguments.firstIndex(of: "--page"), pi + 1 < CommandLine.arguments.count { page = CommandLine.arguments[pi + 1] }
             var clickSel = ""
             if let ci = CommandLine.arguments.firstIndex(of: "--click"), ci + 1 < CommandLine.arguments.count { clickSel = CommandLine.arguments[ci + 1] }
+            // 账号弹窗 mock 状态：--mock-account loggedin|loggedout|empty|error|busy（仅用于离屏预览检查）
+            var mockAccount = "loggedin"
+            if let mi = CommandLine.arguments.firstIndex(of: "--mock-account"), mi + 1 < CommandLine.arguments.count { mockAccount = CommandLine.arguments[mi + 1] }
+            // --live：跳过 mock，直接用真实桥接状态（配合 STEEL_AUTH_BASE_URL / STEEL_ACCOUNTS_FILE 可做本地端到端验证）；
+            // --js "<code>"：快照前在页面里执行脚本（例如填表并点击登录）。仅开发/验证用，不影响正常启动。
+            let liveSnapshot = CommandLine.arguments.contains("--live")
+            var evalScript = ""
+            if let ji = CommandLine.arguments.firstIndex(of: "--js"), ji + 1 < CommandLine.arguments.count { evalScript = CommandLine.arguments[ji + 1] }
             win.orderBack(nil)
-            let mock: [String: Any] = [
+            var mock: [String: Any] = [
                 "username": "Seavont", "localVersion": "1.3.22", "localHash": "6e20aeff41bca2b5c1d19bc1672cca397c279649d0c9788e255649d447a95f24",
                 "remoteVersion": "1.3.22", "remoteNotes": "移除记分条全部光效与击杀边缘闪光；新增玩家载具受伤反馈：按部件总血量掉血/被毁触发半透明红色边缘光+轻微全屏红纱，0.9秒衰减；暂停菜单说明右对齐。\n\n• 设置 / 画面预设 / 按键 / 语言列表改为网页式平滑滚动\n• 加入战役按钮重做，通用按钮悬停加速",
                 "updatePhase": "latest", "isRunning": false, "externalRunning": false, "status": "准备就绪",
@@ -1028,9 +1448,49 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
                 "defaultManagedDir": "/Users/seavont/Library/Application Support/GZL/BattleOfSteel",
                 "isCustomInstallPath": false, "installPathEnvLocked": false, "canChangeInstallPath": true
             ]
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1.1) {
-                if let data = try? JSONSerialization.data(withJSONObject: mock), let json = String(data: data, encoding: .utf8) {
-                    wv.evaluateJavaScript("(function(){var st=document.createElement('style');st.textContent='.page{transition:none!important}.modal{transition:none!important}';document.head.appendChild(st);window.steelNative(\(json));window.gotoPage&&window.gotoPage('" + page + "');setTimeout(function(){var el=document.querySelector('" + clickSel.replacingOccurrences(of: "'", with: "") + "');if(el)el.click();},200);})();", completionHandler: nil)
+            // 登录状态 mock（账号列表里绝不包含 token；token 永远不下发给 JS）
+            let demoAccounts: [[String: Any]] = [
+                ["id": "seavont@qq.com", "username": "Seavont", "email": "seavont@qq.com"],
+                ["id": "gzl_tester", "username": "GZL_Tester", "email": "tester@qq.com"]
+            ]
+            func demoAccountsMarked(current: String?) -> [[String: Any]] {
+                demoAccounts.map { a in
+                    var b = a
+                    b["current"] = (a["id"] as? String) == current
+                    return b
+                }
+            }
+            mock["accountBusy"] = false
+            mock["accountError"] = ""
+            switch mockAccount {
+            case "loggedout":
+                mock["loggedIn"] = false; mock["accountEmail"] = ""; mock["accounts"] = demoAccountsMarked(current: nil)
+            case "empty":
+                mock["loggedIn"] = false; mock["accountEmail"] = ""; mock["accounts"] = [[String: Any]]()
+            case "error":
+                mock["loggedIn"] = false; mock["accountEmail"] = ""; mock["accounts"] = demoAccountsMarked(current: nil)
+                mock["accountError"] = "邮箱/用户名或密码错误"
+            case "busy":
+                mock["loggedIn"] = false; mock["accountEmail"] = ""; mock["accounts"] = demoAccountsMarked(current: nil)
+                mock["accountBusy"] = true
+            default:
+                mock["loggedIn"] = true; mock["accountEmail"] = "seavont@qq.com"; mock["accounts"] = demoAccountsMarked(current: "seavont@qq.com")
+            }
+            if liveSnapshot {
+                // 真实桥接：等待界面 ready + 首次 state 推送后执行 --js / --click
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
+                    if !evalScript.isEmpty {
+                        wv.evaluateJavaScript(evalScript, completionHandler: nil)
+                    } else if !clickSel.isEmpty {
+                        let safeSel = clickSel.replacingOccurrences(of: "'", with: "")
+                        wv.evaluateJavaScript("(function(){var el=document.querySelector('" + safeSel + "');if(el)el.click();})();", completionHandler: nil)
+                    }
+                }
+            } else {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.1) {
+                    if let data = try? JSONSerialization.data(withJSONObject: mock), let json = String(data: data, encoding: .utf8) {
+                        wv.evaluateJavaScript("(function(){var st=document.createElement('style');st.textContent='.page{transition:none!important}.modal{transition:none!important}';document.head.appendChild(st);window.steelNative(\(json));window.gotoPage&&window.gotoPage('" + page + "');setTimeout(function(){var el=document.querySelector('" + clickSel.replacingOccurrences(of: "'", with: "") + "');if(el)el.click();},200);})();", completionHandler: nil)
+                    }
                 }
             }
             DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) {

@@ -273,6 +273,75 @@ input[type=range]:hover::-webkit-slider-thumb{transform:scale(1.12)}
 .ribbon .sp{flex:1}
 .ribbon button{background:rgba(240,180,90,.16);border:1px solid rgba(240,180,90,.5);color:var(--amber);font-size:10px;font-weight:700;border-radius:6px;padding:4px 9px;cursor:pointer}
 .ribbon button:hover{background:rgba(240,180,90,.28)}
+/* ---------- account card (real login state) ---------- */
+.account{cursor:pointer}
+.account:active{transform:scale(.99)}
+.acct-info{min-width:0;flex:1}
+.acct-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.acct-sub{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.avatar{position:relative}
+.avatar svg{width:16px;height:16px;fill:currentColor;opacity:.85}
+.avatar.online::after{content:"";position:absolute;right:-1px;bottom:-1px;width:9px;height:9px;border-radius:50%;background:var(--green);border:1.5px solid #0b1118;box-shadow:0 0 6px rgba(127,224,168,.8)}
+/* ---------- account modal ---------- */
+.account-box{width:748px;max-width:94%;height:auto;max-height:640px}
+.account-body{padding:13px 16px 16px;display:flex;flex-direction:column;gap:9px;overflow-y:auto}
+.account-body::-webkit-scrollbar{width:5px}.account-body::-webkit-scrollbar-thumb{background:rgba(201,162,39,.35);border-radius:4px}
+.acct-current{display:flex;align-items:center;gap:11px;padding:10px 12px;border-radius:11px;background:linear-gradient(180deg,#101b26,#0a1118);border:1px solid rgba(46,59,73,.85);flex:0 0 auto}
+.acct-current .avatar{width:38px;height:38px;flex:0 0 38px;font-size:15px}
+.acct-current-info{min-width:0;flex:1}
+.acct-current-name{font-size:14px;font-weight:800;letter-spacing:.2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.acct-current-sub{font-size:10px;color:var(--muted);margin-top:3px;line-height:1.5;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.acct-current-actions{display:flex;align-items:center;gap:8px;flex:0 0 auto}
+.acct-badge{font-size:8.5px;font-weight:800;letter-spacing:.6px;padding:3px 7px;border-radius:99px;border:1px solid rgba(127,224,168,.4);background:rgba(127,224,168,.1);color:var(--green);white-space:nowrap}
+.acct-badge.off{border-color:rgba(107,118,130,.5);background:rgba(107,118,130,.12);color:var(--muted)}
+.btn.sm{height:28px;padding:0 10px;font-size:10.5px;border-radius:7px;gap:5px}
+.btn.sm svg{width:10px;height:10px}
+.account-running{display:none;align-items:center;gap:7px;font-size:10px;color:var(--amber);padding:0 2px}
+.account-running.show{display:flex}
+.account-running svg{width:11px;height:11px;fill:currentColor;flex:0 0 11px}
+.account-alert{display:none;align-items:flex-start;gap:7px;padding:8px 10px;border-radius:8px;border:1px solid rgba(226,74,59,.5);background:rgba(226,74,59,.1);color:#ffb8ad;font-size:11px;line-height:1.55;flex:0 0 auto}
+.account-alert.show{display:flex}
+.account-alert svg{width:12px;height:12px;fill:currentColor;flex:0 0 12px;margin-top:1px}
+.account-alert span{word-break:break-word;user-select:text;-webkit-user-select:text}
+.account-cols{display:grid;grid-template-columns:1.08fr .92fr;gap:12px;min-height:0}
+.account-pane{min-width:0;border-radius:12px;background:linear-gradient(175deg,rgba(13,22,32,.9),rgba(7,11,16,.9));border:1px solid rgba(46,59,73,.7);padding:11px 12px 12px;display:flex;flex-direction:column;gap:7px}
+.pane-head{display:flex;align-items:center;gap:6px;min-height:18px}
+.pane-head b{font-size:11.5px;font-weight:800;letter-spacing:.2px}
+.pane-head em{font-family:var(--mono);font-size:8px;color:var(--dim);font-style:normal;letter-spacing:.8px}
+.pane-head .count{margin-left:auto;font-size:9px;color:var(--dim);font-family:var(--mono)}
+.pane-hint{font-size:9.5px;line-height:1.6;color:var(--dim)}
+.account-list{display:flex;flex-direction:column;gap:6px;min-height:54px;max-height:186px;overflow-y:auto;padding-right:2px}
+.account-list::-webkit-scrollbar{width:5px}.account-list::-webkit-scrollbar-thumb{background:rgba(201,162,39,.35);border-radius:4px}
+.acct-empty{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;min-height:108px;border:1px dashed rgba(46,59,73,.8);border-radius:9px;color:var(--dim);font-size:10px;text-align:center;padding:10px;line-height:1.6}
+.acct-empty svg{width:20px;height:20px;fill:rgba(107,118,130,.65)}
+.saved-row{display:flex;align-items:center;gap:9px;width:100%;padding:8px 9px;border-radius:9px;border:1px solid rgba(46,59,73,.75);background:linear-gradient(180deg,#0f1924,#0a1118);color:var(--text);cursor:pointer;text-align:left;transition:border-color .18s,background .18s,transform .18s,box-shadow .18s;flex:0 0 auto;outline:none}
+.saved-row:hover,.saved-row:focus-visible{border-color:rgba(201,162,39,.65);background:linear-gradient(180deg,#162435,#0d1621);transform:translateY(-1px)}
+.saved-row.current{border-color:rgba(255,211,122,.75);background:linear-gradient(180deg,rgba(201,162,39,.18),rgba(201,162,39,.05));box-shadow:0 0 14px rgba(201,162,39,.1)}
+.saved-row.current:hover{transform:none}
+.saved-row.disabled{opacity:.55;cursor:default;transform:none}
+.saved-avatar{width:28px;height:28px;flex:0 0 28px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:11px;font-weight:900;color:var(--gold-hi);background:linear-gradient(145deg,#3b4c5c,#18232e);border:1px solid rgba(201,162,39,.5)}
+.saved-info{min-width:0;flex:1}
+.saved-name{font-size:11.5px;font-weight:700;display:flex;align-items:center;gap:5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.saved-name > span:first-child{overflow:hidden;text-overflow:ellipsis}
+.saved-mail{font-size:9px;color:var(--muted);margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cur-tag{font-size:7.5px;font-weight:800;letter-spacing:.5px;padding:1.5px 4.5px;border-radius:4px;background:rgba(255,211,122,.16);border:1px solid rgba(255,211,122,.45);color:var(--gold-hi);flex:0 0 auto}
+.saved-del{flex:0 0 auto;height:24px;padding:0 7px;border-radius:6px;border:1px solid rgba(46,59,73,.9);background:#0c141d;color:var(--dim);font-size:9px;cursor:pointer;transition:all .16s;display:flex;align-items:center;gap:3px;white-space:nowrap}
+.saved-del:hover{border-color:rgba(226,74,59,.75);color:#ffb3a8;background:rgba(226,74,59,.1)}
+.saved-del.confirm{border-color:rgba(226,74,59,.9);background:rgba(226,74,59,.18);color:#ffb8ad;font-weight:700}
+.saved-del:disabled{opacity:.5;cursor:default}
+.saved-del svg{width:9px;height:9px;fill:currentColor}
+.acct-field{display:flex;flex-direction:column;gap:4px}
+.acct-field > span{font-size:9.5px;color:var(--dim);letter-spacing:.2px}
+.acct-field input{height:34px;width:100%;border-radius:8px;border:1px solid rgba(46,59,73,.95);background:#0a121b;color:var(--text);padding:0 10px;font-size:12px;outline:none;transition:border-color .18s,box-shadow .18s;user-select:text;-webkit-user-select:text}
+.acct-field input::placeholder{color:#56616c}
+.acct-field input:focus{border-color:rgba(255,211,122,.8);box-shadow:0 0 0 2px rgba(201,162,39,.14),0 0 14px rgba(201,162,39,.12)}
+.acct-field input:disabled{opacity:.55}
+#account-form{display:flex;flex-direction:column;gap:8px;margin-top:1px}
+.acct-submit{width:100%;height:36px;justify-content:center;font-weight:800;letter-spacing:.6px}
+#account-submit-label{display:inline-flex;align-items:center;justify-content:center;gap:6px}
+.acct-submit .spinner{width:12px;height:12px;border:2px solid rgba(255,255,255,.22);border-top-color:var(--gold-hi);border-radius:50%;animation:sp .9s linear infinite}
+.acct-link{align-self:flex-start;background:none;border:0;padding:0;color:var(--dim);font-size:9.5px;cursor:pointer;transition:color .16s;margin-top:1px}
+.acct-link:hover{color:var(--gold-hi)}
 </style>
 </head>
 <body>
@@ -309,15 +378,15 @@ input[type=range]:hover::-webkit-slider-thumb{transform:scale(1.12)}
         <button class="nav-item" data-page="updates"><svg viewBox="0 0 24 24"><path d="M6 2h9l5 5v15H6V2Zm8 1.5V8h4.5L14 3.5ZM8 11v2h8v-2H8Zm0 4v2h8v-2H8Z"/></svg><span>更新日志</span><span class="nav-badge" id="nav-update-badge">NEW</span><i class="nav-dot"></i></button>
       </nav>
       <div class="side-spacer"></div>
-      <div class="account">
+      <div class="account" id="account-card" title="登录 / 切换 GZL 账号">
         <div class="acct-row">
-          <div class="avatar" id="acct-avatar">S</div>
-          <div>
-            <div class="acct-name" id="acct-name">Seavont</div>
-            <div class="acct-sub">GZL 账号 · 游戏内登录</div>
+          <div class="avatar" id="acct-avatar">?</div>
+          <div class="acct-info">
+            <div class="acct-name" id="acct-name">未登录</div>
+            <div class="acct-sub" id="acct-sub">GZL 账号 · 未登录</div>
           </div>
         </div>
-        <button class="acct-btn" id="btn-account"><svg viewBox="0 0 24 24" width="11" height="11" fill="currentColor"><path d="M12 12a5 5 0 1 0 0-10 5 5 0 0 0 0 10Zm0 2c-5 0-9 2.5-9 6v1h18v-1c0-3.5-4-6-9-6Z"/></svg>账号中心</button>
+        <button class="acct-btn" id="btn-account" type="button"><svg viewBox="0 0 24 24" width="11" height="11" fill="currentColor"><path d="M12 12a5 5 0 1 0 0-10 5 5 0 0 0 0 10Zm0 2c-5 0-9 2.5-9 6v1h18v-1c0-3.5-4-6-9-6Z"/></svg><span id="btn-account-label">登录 GZL 账号</span></button>
       </div>
       <div class="side-foot">
         <button id="btn-site"><svg viewBox="0 0 24 24" width="10" height="10" fill="currentColor"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20Zm6.9 6h-2.6a15 15 0 0 0-1.2-2.6A8 8 0 0 1 18.9 8ZM12 4c.7 1 1.3 2.3 1.7 4h-3.4C10.7 6.3 11.3 5 12 4ZM4.3 14a8 8 0 0 1 0-4h2.9a16 16 0 0 0 0 4H4.3Zm.8 2h2.6c.3.9.7 1.8 1.2 2.6A8 8 0 0 1 5.1 16Zm2.6-8H5.1a8 8 0 0 1 3.8-2.6C8.4 6.2 8 7.1 7.7 8ZM12 20c-.7-1-1.3-2.3-1.7-4h3.4c-.4 1.7-1 3-1.7 4Zm2-6H10a14 14 0 0 1 0-4h4a14 14 0 0 1 0 4Zm1.4 4.6c.5-.8.9-1.7 1.2-2.6h2.6a8 8 0 0 1-3.8 2.6ZM16.8 12a16 16 0 0 0 0-4h2.9a8 8 0 0 1 0 4h-2.9Z"/></svg>官方网站</button>
@@ -334,7 +403,7 @@ input[type=range]:hover::-webkit-slider-thumb{transform:scale(1.12)}
             <div class="eyebrow"><i></i>独立载具对抗客户端 <span>· 陆空联合战斗</span></div>
             <h1>钢铁战役</h1>
             <div class="hero-en">BATTLE OF STEEL</div>
-            <div class="hero-desc">指挥主战坦克与武装直升机，在限时对抗中击毁敌方载具。<br>GZL 账号统一登录，资产与战绩由服务端校验发放。</div>
+            <div class="hero-desc">指挥主战坦克与武装直升机，在限时对抗中击毁敌方载具。<br>在启动器内登录 GZL 账号，启动游戏自动免登录；资产与战绩由服务端校验发放。</div>
             <div class="hero-actions">
               <button class="launch" id="btn-launch"><span class="haz l"></span><span class="haz r"></span><span class="gloss"></span><span class="shine"></span><span class="in" id="launch-in"><svg class="play" viewBox="0 0 24 24"><path d="M7 4v16l13-8L7 4Z"/></svg><span id="launch-label">启动游戏</span><span class="chev"><i></i><i></i><i></i></span></span></button>
               <button class="btn" id="btn-check"><svg viewBox="0 0 24 24"><path d="M12 4V1L7 5l5 4V6a6 6 0 1 1-6 6H4a8 8 0 1 0 8-8Z"/></svg>检查更新</button>
@@ -421,7 +490,7 @@ input[type=range]:hover::-webkit-slider-thumb{transform:scale(1.12)}
           </div>
         </div>
         <div class="stats">
-          <div class="card stat"><div class="ico"><svg viewBox="0 0 24 24"><path d="M12 12a5 5 0 1 0 0-10 5 5 0 0 0 0 10Zm0 2c-5 0-9 2.5-9 6v1h18v-1c0-3.5-4-6-9-6Z"/></svg></div><div><div class="lbl">当前账号</div><div class="val" id="stat-user">Seavont</div><div class="sub">GZL 账号 · 游戏内登录</div></div></div>
+          <div class="card stat"><div class="ico"><svg viewBox="0 0 24 24"><path d="M12 12a5 5 0 1 0 0-10 5 5 0 0 0 0 10Zm0 2c-5 0-9 2.5-9 6v1h18v-1c0-3.5-4-6-9-6Z"/></svg></div><div><div class="lbl">当前账号</div><div class="val" id="stat-user">未登录</div><div class="sub" id="stat-user-sub">GZL 账号 · 未登录</div></div></div>
           <div class="card stat"><div class="ico green" id="stat-ver-ico"><svg viewBox="0 0 24 24"><path d="M12 2 4 5v6c0 5 3.4 8.6 8 11 4.6-2.4 8-6 8-11V5l-8-3Zm-1.2 14.2-3.5-3.5 1.4-1.4 2.1 2.1 4.9-4.9 1.4 1.4-6.3 6.3Z"/></svg></div><div><div class="lbl">客户端版本</div><div class="val" id="stat-ver">v1.3.22</div><div class="sub" id="stat-ver-sub">已是最新版本</div></div></div>
           <div class="card stat"><div class="ico cyan"><svg viewBox="0 0 24 24"><path d="M12 20a8 8 0 1 1 7.7-10H22l-4 4-4-4h2.2A6 6 0 1 0 12 18c1.6 0 3-.6 4.1-1.7l1.4 1.4A7.9 7.9 0 0 1 12 20Z"/></svg></div><div><div class="lbl">服务器</div><div class="val" id="stat-online">连接中…</div><div class="sub">GZL 网关 · 稳定运行</div></div></div>
           <div class="card stat"><div class="ico amber"><svg viewBox="0 0 24 24"><path d="M9 3h6v2h3v2h2v10h-2v2h-3v2H9v-2H6v-2H4V7h2V5h3V3Zm-1 4v2H6v6h2v2h2v2h4v-2h2v-2h2V9h-2V7h-2V5h-4v2H8Z"/></svg></div><div><div class="lbl">运行配置</div><div class="val" id="stat-mem">8 GB</div><div class="sub" id="stat-mode">Metal 渲染加速</div></div></div>
@@ -433,7 +502,7 @@ input[type=range]:hover::-webkit-slider-thumb{transform:scale(1.12)}
             <button class="mini-link" id="btn-download-mini" style="display:none">前往下载 →</button>
             <button class="mini-link" data-goto="updates"><span>全部</span> ›</button>
           </div>
-          <div class="notes-body" id="notes-body">客户端已就绪。启动后使用 GZL 账号在游戏内登录；所有资产与战绩由服务端校验发放。</div>
+          <div class="notes-body" id="notes-body">客户端已就绪。在左侧登录 GZL 账号后启动游戏即可免登录；所有资产与战绩由服务端校验发放。</div>
         </div>
       </section>
 
@@ -482,7 +551,7 @@ input[type=range]:hover::-webkit-slider-thumb{transform:scale(1.12)}
           <div class="set-cap">游戏安装位置</div>
           <div class="set-row">
             <div class="set-ico"><svg viewBox="0 0 24 24"><path d="M3 5h7l2 2h9v12H3V5Zm2 4v8h14V9H5Z"/></svg></div>
-            <div class="set-text"><div class="set-title">当前安装目录</div><div class="set-desc" id="install-path" style="word-break:break-all;color:#c9d3dd">—</div><div class="set-desc" style="margin-top:5px">首次安装/更新会安装到这里；更改路径时会迁移现有游戏（保留存档、options 与账号配置）。</div></div>
+            <div class="set-text"><div class="set-title" id="install-title">当前安装目录</div><div class="set-desc" id="install-note" style="margin-top:5px">首次安装/更新会安装到这里；更改路径时会迁移现有游戏（保留存档、options 与账号配置）。</div><div class="set-desc" id="install-path" style="word-break:break-all;color:#c9d3dd">—</div></div>
           </div>
           <div class="btn-row" style="margin-top:13px">
             <button class="btn primary" id="btn-change-path"><svg viewBox="0 0 24 24"><path d="M3 5h7l2 2h9v12H3V5Zm2 4v8h14V9H5Z"/></svg>更改路径…</button>
@@ -550,17 +619,73 @@ input[type=range]:hover::-webkit-slider-thumb{transform:scale(1.12)}
   </div>
 </div>
 
+<!-- ACCOUNT MODAL -->
+<div class="modal" id="account-modal">
+  <div class="modal-box account-box">
+    <div class="modal-head">
+      <svg viewBox="0 0 24 24"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20Zm0 2a8 8 0 0 1 5.3 2l-2.1 2.1A5 5 0 0 0 7 12a5 5 0 0 0 .4 2H5.2a8 8 0 0 1 6.8-10Zm0 6a2 2 0 1 1 0 4 2 2 0 0 1 0-4Zm6.8-1.2a8 8 0 0 1-1.1 9.9l-2.1-2.1A5 5 0 0 0 17 12a5 5 0 0 0-.4-2h2.2Z"/></svg>
+      <b>GZL 账号</b><em>ACCOUNT</em><span class="sp"></span>
+      <button class="btn sm" id="account-close" type="button">关闭</button>
+    </div>
+    <div class="account-body">
+      <div class="acct-current">
+        <div class="avatar" id="account-cur-avatar">?</div>
+        <div class="acct-current-info">
+          <div class="acct-current-name" id="account-cur-name">未登录</div>
+          <div class="acct-current-sub" id="account-cur-sub">登录后启动游戏即可自动免登录</div>
+        </div>
+        <div class="acct-current-actions">
+          <span class="acct-badge off" id="account-cur-badge">未登录</span>
+          <button class="btn sm danger" id="account-logout" type="button" style="display:none">退出当前账号</button>
+        </div>
+      </div>
+      <div class="account-running" id="account-running"><svg viewBox="0 0 24 24"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20Zm-1 15h2v-2h-2v2Zm0-4h2V7h-2v6Z"/></svg><span>游戏正在运行：切换或退出账号将在下次启动游戏时生效。</span></div>
+      <div class="account-alert" id="account-error"><svg viewBox="0 0 24 24"><path d="M12 2 1 21h22L12 2Zm0 5 7.5 12h-15L12 7Zm-1 3v4h2v-4h-2Zm0 5v2h2v-2h-2Z"/></svg><span id="account-error-text"></span></div>
+      <div class="account-cols">
+        <section class="account-pane">
+          <div class="pane-head"><b>已保存账号</b><em>SAVED</em><span class="count" id="account-count"></span></div>
+          <div class="account-list" id="account-list"></div>
+          <div class="pane-hint">点击已保存账号即可免密切换，无需重新输入密码；当前账号已高亮显示。</div>
+        </section>
+        <section class="account-pane">
+          <div class="pane-head"><b id="account-form-title">登录 GZL 账号</b><em>SIGN IN</em></div>
+          <form id="account-form" autocomplete="off">
+            <label class="acct-field"><span>邮箱 / 用户名</span><input type="text" id="account-input" placeholder="邮箱或用户名" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" maxlength="128"></label>
+            <label class="acct-field"><span>密码</span><input type="password" id="account-password" placeholder="请输入密码" autocomplete="off" maxlength="128"></label>
+            <button class="btn primary acct-submit" id="account-submit" type="submit"><span id="account-submit-label">登录并保存</span></button>
+          </form>
+          <div class="pane-hint">密码仅用于本次登录，不会保存在本机；登录成功后只保存登录令牌与账号信息。</div>
+          <button class="acct-link" id="account-site" type="button">没有账号或忘记密码？前往官网账号中心 →</button>
+        </section>
+      </div>
+    </div>
+  </div>
+</div>
+
 <div class="toast" id="toast"></div>
 <script>
 /* ---------- native bridge ---------- */
 const bridge = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.steel;
 function send(type, extra){ try { if (bridge) bridge.postMessage(Object.assign({type}, extra||{})); } catch(e){} }
-let S = { username:"Player", localVersion:"1.3.22", localHash:"", remoteVersion:"", remoteNotes:"", remoteDownload:"", updatePhase:"idle", isRunning:false, externalRunning:false, status:"准备就绪", memoryGB:8, useMetal:true, autoCheck:true, fullscreen:true, fullscreenResolution:"", displayModes:[], logs:[], gameDir:"/Users/seavont/Desktop/钢铁战役", launchScript:"launch_title.sh", onlineCount:null, onlineNames:[], launchStartedAt:0, needsInstall:false, isInstalling:false, hasEmbeddedGame:false, separated:false, installProgress:0, managedGameDir:"", defaultManagedDir:"", isCustomInstallPath:false, installPathEnvLocked:false, canChangeInstallPath:false };
+let S = { username:"Player", localVersion:"1.3.22", localHash:"", remoteVersion:"", remoteNotes:"", remoteDownload:"", updatePhase:"idle", isRunning:false, externalRunning:false, status:"准备就绪", memoryGB:8, useMetal:true, autoCheck:true, fullscreen:true, fullscreenResolution:"", displayModes:[], logs:[], gameDir:"/Users/seavont/Desktop/钢铁战役", launchScript:"launch_title.sh", onlineCount:null, onlineNames:[], launchStartedAt:0, needsInstall:false, isInstalling:false, hasEmbeddedGame:false, separated:false, devMode:false, installProgress:0, managedGameDir:"", defaultManagedDir:"", isCustomInstallPath:false, installPathEnvLocked:false, canChangeInstallPath:false, loggedIn:false, accountEmail:"", accounts:[], accountBusy:false, accountError:"" };
 let currentPage = "home";
 let stopConfirmOpen = false;
 let logOpen = false;
 let toastTimer = null;
 let lastLogCount = 0;
+/* ---------- account modal state (token 永远不会进入 JS) ---------- */
+let accountOpen = false;
+let accountSubmitting = false;   // 已发出账号命令、等待 Swift 最终状态
+let accountPending = null;       // {kind, id?, sentAt}
+let accountBusySeen = false;
+let accountTimer = null;
+let accountLocalError = "";      // 本地校验 / 超时提示
+let accountErrorDismissed = "";  // 用户开始编辑后隐藏旧的服务端错误
+let removeConfirmId = null;
+let removeConfirmTimer = null;
+let acctListSig = "";
+const USER_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 12a5 5 0 1 0 0-10 5 5 0 0 0 0 10Zm0 2c-5 0-9 2.5-9 6v1h18v-1c0-3.5-4-6-9-6Z"/></svg>';
+const EMPTY_ACCOUNTS_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 12a5 5 0 1 0 0-10 5 5 0 0 0 0 10Zm0 2c-5 0-9 2.5-9 6v1h18v-1c0-3.5-4-6-9-6Z"/></svg>';
 
 const $ = s => document.querySelector(s);
 const $$ = s => Array.from(document.querySelectorAll(s));
@@ -572,7 +697,13 @@ window.steelNative = function(state){
   if (!state || typeof state !== "object") return;
   const wasInstalling = !!S.isInstalling;
   const hadNeeds = !!S.needsInstall;
+  const wasAccountBusy = !!S.accountBusy;
   S = state;
+  // 账号命令完成：Swift 会先推 accountBusy=true，再推最终状态；成功/失败都在这里收尾。
+  if (accountPending) {
+    if (S.accountBusy) accountBusySeen = true;
+    else if (accountBusySeen || wasAccountBusy || (Date.now() - (accountPending.sentAt || 0) > 400)) resolveAccountPending();
+  }
   if (autoLaunchAfterInstall && (wasInstalling || hadNeeds) && !S.isInstalling && !S.needsInstall) {
     autoLaunchAfterInstall = false;
     render();
@@ -582,6 +713,178 @@ window.steelNative = function(state){
   if (!S.isInstalling && !S.needsInstall) autoLaunchAfterInstall = false;
   render();
 };
+
+/* ---------- account helpers ---------- */
+function accountList(){
+  return (Array.isArray(S.accounts) ? S.accounts : []).filter(a => a && typeof a === "object" && a.id);
+}
+function currentAccountInfo(){
+  if (!S.loggedIn) return null;
+  const cur = accountList().find(a => a.current);
+  if (cur) return { id: cur.id, username: cur.username || "", email: cur.email || "" };
+  return { id: "", username: S.username || "", email: S.accountEmail || "" };
+}
+function currentAccountError(){
+  if (accountLocalError) return accountLocalError;
+  const e = S.accountError || "";
+  return (e && e !== accountErrorDismissed) ? e : "";
+}
+function finishAccountPending(){
+  accountPending = null;
+  accountSubmitting = false;
+  accountBusySeen = false;
+  clearTimeout(accountTimer);
+  accountTimer = null;
+}
+function resolveAccountPending(){
+  const p = accountPending;
+  if (!p) return;
+  const failErr = S.accountError || "";
+  if (failErr) {
+    // 服务端/本地失败：保留弹窗，错误由 currentAccountError() 展示
+    finishAccountPending();
+    renderAccount();
+    return;
+  }
+  if (p.kind === "accountLogin") {
+    const name = S.username || p.account || "";
+    finishAccountPending();
+    closeAccountModal(true);
+    clearAccountForm(true);
+    toast("已登录：" + name);
+  } else if (p.kind === "accountSwitch") {
+    const cur = accountList().find(a => a.current);
+    const name = (cur && cur.username) || S.username || "";
+    finishAccountPending();
+    closeAccountModal(true);
+    clearAccountForm(false);
+    toast("已切换账号：" + name);
+  } else if (p.kind === "accountLogout") {
+    finishAccountPending();
+    clearAccountForm(false);
+    if (!S.loggedIn) toast("已退出当前账号");
+    renderAccount();
+  } else if (p.kind === "accountRemove") {
+    finishAccountPending();
+    if (!accountList().some(a => a.id === p.id)) toast("已删除已保存账号");
+    renderAccount();
+  } else {
+    finishAccountPending();
+  }
+}
+function clearAccountForm(clearAccount){
+  const p = $("#account-password"); if (p) p.value = "";
+  if (clearAccount) { const i = $("#account-input"); if (i) i.value = ""; }
+}
+function openAccountModal(){
+  if (accountOpen) return;
+  accountOpen = true;
+  accountLocalError = "";
+  accountErrorDismissed = "";
+  removeConfirmId = null;
+  clearTimeout(removeConfirmTimer);
+  $("#account-modal").classList.add("show");
+  renderAccount();
+  setTimeout(() => {
+    if (!S.loggedIn && !accountList().length && !accountSubmitting && !S.accountBusy) {
+      const i = $("#account-input"); if (i) i.focus();
+    }
+  }, 60);
+}
+function closeAccountModal(force){
+  if (!force && (accountSubmitting || S.accountBusy)) return;
+  accountOpen = false;
+  removeConfirmId = null;
+  clearTimeout(removeConfirmTimer);
+  accountLocalError = "";
+  accountErrorDismissed = S.accountError || "";
+  $("#account-modal").classList.remove("show");
+  const p = $("#account-password"); if (p) p.value = "";
+  const i = $("#account-input"); if (i) i.blur();
+  renderAccount();
+}
+function accountAction(kind, extra){
+  if (accountSubmitting || S.accountBusy) return;
+  accountSubmitting = true;
+  accountPending = Object.assign({ kind: kind, sentAt: Date.now() }, extra || {});
+  accountBusySeen = false;
+  accountLocalError = "";
+  accountErrorDismissed = "";
+  removeConfirmId = null;
+  clearTimeout(removeConfirmTimer);
+  send(kind, extra || {});
+  clearTimeout(accountTimer);
+  accountTimer = setTimeout(() => {
+    if (!accountPending) return;
+    finishAccountPending();
+    accountLocalError = "操作超时，请检查网络后重试";
+    renderAccount();
+  }, 20000);
+  renderAccount();
+}
+function renderAccount(){
+  const loggedIn = !!S.loggedIn;
+  const curAcct = currentAccountInfo();
+  const list = accountList();
+  const busy = !!(S.accountBusy || accountSubmitting);
+  // 当前账号摘要
+  const curAv = $("#account-cur-avatar");
+  if (curAv) {
+    curAv.innerHTML = curAcct ? esc((curAcct.username || "?").slice(0, 1).toUpperCase()) : USER_ICON;
+    curAv.classList.toggle("online", !!curAcct);
+  }
+  const curName = $("#account-cur-name"); if (curName) curName.textContent = curAcct ? (curAcct.username || "已登录") : "未登录";
+  const curSub = $("#account-cur-sub");
+  if (curSub) curSub.textContent = curAcct ? (curAcct.email || "GZL 账号 · 已登录 · 启动游戏自动免登录") : "登录后启动游戏即可自动免登录；也可选择下方已保存账号直接切换";
+  const badge = $("#account-cur-badge");
+  if (badge) { badge.textContent = curAcct ? "已登录" : "未登录"; badge.className = "acct-badge" + (curAcct ? "" : " off"); }
+  const lo = $("#account-logout");
+  if (lo) { lo.style.display = curAcct ? "" : "none"; lo.disabled = busy; }
+  const runNote = $("#account-running");
+  if (runNote) runNote.classList.toggle("show", !!(S.isRunning || S.externalRunning));
+  // 错误提示（弹窗内）
+  const err = currentAccountError();
+  const errBox = $("#account-error");
+  if (errBox) errBox.classList.toggle("show", !!err && accountOpen);
+  if (err) { const et = $("#account-error-text"); if (et) et.textContent = err; }
+  // 登录表单
+  const fTitle = $("#account-form-title"); if (fTitle) fTitle.textContent = loggedIn ? "登录其他账号" : "登录 GZL 账号";
+  const input = $("#account-input"), pass = $("#account-password"), submit = $("#account-submit");
+  if (input) input.disabled = busy;
+  if (pass) pass.disabled = busy;
+  if (submit) submit.disabled = busy;
+  const subLabel = $("#account-submit-label");
+  if (subLabel) {
+    if (busy) subLabel.innerHTML = '<span class="spinner"></span><span>' + (accountPending && accountPending.kind === "accountLogin" ? "正在登录…" : "处理中…") + '</span>';
+    else subLabel.textContent = loggedIn ? "登录并保存账号" : "登录并保存";
+  }
+  const closeBtn = $("#account-close"); if (closeBtn) closeBtn.disabled = busy;
+  // 已保存账号列表（用签名避免每次状态推送都重建 DOM）
+  const listEl = $("#account-list");
+  const countEl = $("#account-count");
+  if (countEl) countEl.textContent = list.length ? (list.length + " 个") : "";
+  if (listEl) {
+    const sig = list.map(a => [a.id, a.username, a.email, !!a.current]).join("\u0001") + "|" + (busy ? "1" : "0") + "|" + (removeConfirmId || "") + "|" + (loggedIn ? "1" : "0");
+    if (sig !== acctListSig) {
+      acctListSig = sig;
+      if (!list.length) {
+        listEl.innerHTML = '<div class="acct-empty">' + EMPTY_ACCOUNTS_ICON + '<span>还没有保存的账号<br>在右侧登录后会自动保存在本机，下次可免密切换</span></div>';
+      } else {
+        listEl.innerHTML = list.map(a => {
+          const name = a.username || a.email || a.id || "账号";
+          const mail = a.email || "未绑定邮箱";
+          const isCur = !!a.current && loggedIn;
+          const confirming = removeConfirmId === a.id;
+          return '<div class="saved-row' + (isCur ? ' current' : '') + (busy ? ' disabled' : '') + '" role="button" tabindex="0" data-acct-id="' + esc(a.id) + '"' + (busy ? ' aria-disabled="true"' : '') + '>' +
+            '<div class="saved-avatar">' + esc((name || "?").slice(0, 1).toUpperCase()) + '</div>' +
+            '<div class="saved-info"><div class="saved-name"><span>' + esc(name) + '</span>' + (isCur ? '<span class="cur-tag">当前</span>' : '') + '</div><div class="saved-mail">' + esc(mail) + '</div></div>' +
+            '<button class="saved-del' + (confirming ? ' confirm' : '') + '" type="button" data-del-id="' + esc(a.id) + '"' + (busy ? ' disabled' : '') + ' title="删除已保存账号">' + (confirming ? '确认删除' : '删除') + '</button>' +
+            '</div>';
+        }).join("");
+      }
+    }
+  }
+}
 
 /* ---------- rendering ---------- */
 function render(){
@@ -599,10 +902,18 @@ function render(){
   // nav badge
   $("#nav-update-badge").classList.toggle("show", S.updatePhase === "available");
 
-  // account
-  $("#acct-name").textContent = S.username || "—";
-  $("#acct-avatar").textContent = (S.username || "?").slice(0,1).toUpperCase();
-  $("#stat-user").textContent = S.username || "—";
+  // account card (real launcher login state; token never reaches JS)
+  const curAcct = currentAccountInfo();
+  const acctName = curAcct ? (curAcct.username || "已登录") : "未登录";
+  const acctSub = curAcct ? (curAcct.email || "GZL 账号 · 已登录") : "GZL 账号 · 未登录";
+  $("#acct-name").textContent = acctName;
+  $("#acct-sub").textContent = acctSub;
+  const acctAv = $("#acct-avatar");
+  acctAv.innerHTML = curAcct ? esc(acctName.slice(0, 1).toUpperCase() || "?") : USER_ICON;
+  acctAv.classList.toggle("online", !!curAcct);
+  $("#stat-user").textContent = acctName;
+  const statUserSub = $("#stat-user-sub"); if (statUserSub) statUserSub.textContent = acctSub;
+  const acctLabel = $("#btn-account-label"); if (acctLabel) acctLabel.textContent = curAcct ? "账号中心 · 切换账号" : "登录 GZL 账号";
 
   // stats
   $("#stat-ver").textContent = "v" + S.localVersion;
@@ -658,7 +969,7 @@ function render(){
 
   // notes
   $("#notes-ver").textContent = "v" + (S.remoteVersion || S.localVersion);
-  $("#notes-body").textContent = S.remoteNotes || "客户端已就绪。启动后使用 GZL 账号在游戏内登录；所有资产与战绩由服务端校验发放。";
+  $("#notes-body").textContent = S.remoteNotes || "客户端已就绪。在左侧登录 GZL 账号后启动游戏即可免登录；所有资产与战绩由服务端校验发放。";
   $("#btn-download-mini").style.display = S.updatePhase === "available" ? "" : "none";
 
   // settings
@@ -676,8 +987,14 @@ function render(){
   if (ipanel) ipanel.style.display = S.hasEmbeddedGame ? "" : "none";
   const ipath = $("#install-path"); if (ipath) ipath.textContent = S.managedGameDir || S.gameDir || "—";
   const iextra = $("#install-extra");
+  if (S.devMode) {
+    const it = $("#install-title"); if (it) it.textContent = "当前游戏目录";
+    const inote = $("#install-note"); if (inote) inote.textContent = "选择本机已有的钢铁战役游戏目录（需包含 launch_title.sh 与 libraries）；不会移动或删除文件。";
+    const bcp0 = $("#btn-change-path"); if (bcp0) bcp0.innerHTML = '<svg viewBox="0 0 24 24"><path d="M3 5h7l2 2h9v12H3V5Zm2 4v8h14V9H5Z"/></svg>更改目录…';
+    const brp0 = $("#btn-reset-path"); if (brp0) brp0.innerHTML = '<svg viewBox="0 0 24 24"><path d="M12 5V2L7 6l5 4V7a5 5 0 1 1-5 5H5a7 7 0 1 0 7-7Z"/></svg>恢复默认目录';
+  }
   const ipBusy = !!(S.isInstalling || running || S.externalRunning || S.installPathEnvLocked);
-  if (iextra) iextra.textContent = S.installPathEnvLocked ? "（由 STEEL_MANAGED_DIR 指定，不可在界面修改）" : (S.isCustomInstallPath ? "当前为自定义路径" : "默认路径");
+  if (iextra) iextra.textContent = S.installPathEnvLocked ? "（由 STEEL_MANAGED_DIR 指定，不可在界面修改）" : (S.isCustomInstallPath ? (S.devMode ? "当前为自定义游戏目录" : "当前为自定义路径") : (S.devMode ? "默认游戏目录" : "默认路径"));
   const bcp = $("#btn-change-path"), brp = $("#btn-reset-path");
   if (bcp) { bcp.disabled = ipBusy || !S.canChangeInstallPath; bcp.style.opacity = bcp.disabled ? ".45" : ""; }
   if (brp) { brp.disabled = ipBusy || !S.isCustomInstallPath; brp.style.opacity = brp.disabled ? ".45" : ""; }
@@ -698,6 +1015,9 @@ function render(){
 
   // logs
   syncLogs();
+
+  // account modal (also refreshes while closed so opening is instant)
+  renderAccount();
 }
 
 function updateBadge(){
@@ -779,7 +1099,7 @@ $("#btn-check2").addEventListener("click", () => { send("checkUpdate"); toast("�
 $("#btn-stop").addEventListener("click", () => { $("#stop-modal").classList.add("show"); });
 $("#stop-cancel").addEventListener("click", () => { $("#stop-modal").classList.remove("show"); });
 $("#stop-confirm").addEventListener("click", () => { $("#stop-modal").classList.remove("show"); send("stop"); toast("正在结束游戏…"); });
-$("#btn-account").addEventListener("click", () => send("openURL", {url:"https://frp-net.com:13522/account.html"}));
+$("#account-card").addEventListener("click", () => openAccountModal());
 $("#btn-site").addEventListener("click", () => send("openURL", {url:"https://frp-net.com:13522/battle-of-steel.html"}));
 $("#status-log").addEventListener("click", () => openLogs());
 $("#btn-download-mini").addEventListener("click", () => openDownload());
@@ -849,6 +1169,71 @@ $("#log-copy").addEventListener("click", async () => {
   catch(e) { toast("复制失败"); }
 });
 
+/* account modal */
+$("#account-close").addEventListener("click", () => closeAccountModal());
+$("#account-modal").addEventListener("click", (e) => { if (e.target.id === "account-modal") closeAccountModal(); });
+$("#account-site").addEventListener("click", () => send("openURL", {url: "https://frp-net.com:13522/account.html"}));
+$("#account-form").addEventListener("submit", (e) => {
+  e.preventDefault();
+  if (accountSubmitting || S.accountBusy) return;
+  const acc = $("#account-input").value.trim();
+  const pw = $("#account-password").value;
+  accountLocalError = "";
+  accountErrorDismissed = "";
+  if (!acc) { accountLocalError = "请输入邮箱或用户名"; renderAccount(); $("#account-input").focus(); return; }
+  if (!pw) { accountLocalError = "请输入密码"; renderAccount(); $("#account-password").focus(); return; }
+  accountAction("accountLogin", {account: acc, password: pw});
+});
+["#account-input", "#account-password"].forEach((sel) => {
+  const el = $(sel);
+  el.addEventListener("input", () => {
+    accountLocalError = "";
+    accountErrorDismissed = S.accountError || "";
+    renderAccount();
+  });
+});
+$("#account-logout").addEventListener("click", () => {
+  if (accountSubmitting || S.accountBusy) return;
+  if (!S.loggedIn) return;
+  accountAction("accountLogout");
+});
+$("#account-list").addEventListener("click", (e) => {
+  if (accountSubmitting || S.accountBusy) return;
+  const del = e.target.closest(".saved-del");
+  if (del) {
+    e.stopPropagation();
+    const id = del.getAttribute("data-del-id");
+    if (!id) return;
+    if (removeConfirmId === id) {
+      removeConfirmId = null;
+      clearTimeout(removeConfirmTimer);
+      accountAction("accountRemove", {id: id});
+    } else {
+      removeConfirmId = id;
+      clearTimeout(removeConfirmTimer);
+      removeConfirmTimer = setTimeout(() => { removeConfirmId = null; renderAccount(); }, 3200);
+      renderAccount();
+    }
+    return;
+  }
+  const row = e.target.closest(".saved-row");
+  if (!row) return;
+  const id = row.getAttribute("data-acct-id");
+  if (!id) return;
+  if (row.classList.contains("current")) { toast("已经是当前账号"); return; }
+  removeConfirmId = null;
+  clearTimeout(removeConfirmTimer);
+  accountAction("accountSwitch", {id: id});
+});
+$("#account-list").addEventListener("keydown", (e) => {
+  if (e.key !== "Enter" && e.key !== " ") return;
+  if (e.target.closest(".saved-del")) return;
+  const row = e.target.closest(".saved-row");
+  if (!row) return;
+  e.preventDefault();
+  row.click();
+});
+
 /* window controls + drag */
 $("#w-close").addEventListener("click", () => send("close"));
 $("#w-min").addEventListener("click", () => send("minimize"));
@@ -870,10 +1255,15 @@ window.addEventListener("mouseup", () => { if (dragging) { dragging = false; sen
 /* keyboard */
 window.addEventListener("keydown", (e) => {
   if (e.key === "Escape") {
-    if (logOpen) closeLogs();
+    if (accountOpen) closeAccountModal();
+    else if (logOpen) closeLogs();
     else if ($("#stop-modal").classList.contains("show")) $("#stop-modal").classList.remove("show");
   }
-  if (e.key === "Enter" && currentPage === "home" && !S.isRunning && !S.isInstalling) { $("#btn-launch").click(); }
+  if (e.key === "Enter" && currentPage === "home" && !S.isRunning && !S.isInstalling && !accountOpen && !logOpen && !$("#stop-modal").classList.contains("show")) {
+    const t = e.target;
+    if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "BUTTON" || t.tagName === "SELECT")) return;
+    $("#btn-launch").click();
+  }
 });
 
 /* ---------- animated background ---------- */

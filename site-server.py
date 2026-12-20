@@ -990,6 +990,65 @@ def gateway_login(ip, body):
             "serverProof": server_proof, "account": account_pub, "assets": assets}
 
 
+def gateway_launcher_login(ip, body):
+    """启动器已用官网密码登录后，用 launcher session token 换取游戏网关会话，免去游戏内再次输入密码。
+    仅接受 HTTPS；token 由 /api/auth/launcher/login 颁发，服务端校验会话有效性与构建哈希白名单。"""
+    secret, allowed = gw_check_config()
+    token = str(body.get("token") or "").strip()
+    build_hash = str(body.get("buildHash") or "").strip().lower()
+    client_nonce = str(body.get("clientNonce") or "").strip()
+    if not token or len(token) < 16 or not re.fullmatch(r"[0-9a-f]{64}", build_hash):
+        raise GatewayError(400, "启动器登录参数不完整")
+    if not client_nonce:
+        client_nonce = secrets.token_hex(16)
+    if build_hash not in allowed:
+        raise GatewayError(403, "客户端版本不被允许（构建哈希不在白名单），请更新客户端")
+    if not rate_allow("gw_launcher:" + ip, 60, 600):
+        raise GatewayError(429, "请求过于频繁，请稍后再试")
+    now = int(time.time())
+    with DB_LOCK, db() as conn:
+        row = conn.execute(
+            "SELECT s.expires_at AS sess_exp, u.* FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=?",
+            (hash_token(token),),
+        ).fetchone()
+        if not row or row["sess_exp"] < now:
+            raise GatewayError(401, "启动器登录已过期，请在启动器中重新登录")
+        assets = get_assets(conn, row["id"])
+        account_pub = user_public({"id": row["id"], "username": row["username"], "email": row["email"],
+                                   "createdAt": row["created_at"], "lastLoginAt": now,
+                                   "emailUpdatedAt": row["email_updated_at"]})
+        conn.execute("UPDATE users SET last_login_at=? WHERE id=?", (now, row["id"]))
+        gw_presence(conn, row["id"], True)
+    sid = secrets.token_urlsafe(18)
+    session_key = secrets.token_bytes(32)
+    minutes = int(gw_config().get("session_minutes", 180))
+    expires = now + max(15, minutes) * 60
+    server_nonce = secrets.token_hex(16)
+    session = {
+        "session_id": sid,
+        "user_id": row["id"],
+        "email": row["email"],
+        "username": row["username"],
+        "key": session_key,
+        "key_hex": session_key.hex(),
+        "build_hash": build_hash,
+        "client_nonce": client_nonce,
+        "server_nonce": server_nonce,
+        "created_at": now,
+        "expires_at": expires,
+        "last_seq": 0,
+        "last_nonce": None,
+        "last_resp": None,
+        "battle": None,
+    }
+    with GATEWAY["lock"]:
+        gw_cleanup_locked()
+        GATEWAY["sessions"][sid] = session
+    return {"ok": True, "sessionId": sid, "sessionKey": session_key.hex(), "clientNonce": client_nonce,
+            "serverNonce": server_nonce, "buildHash": build_hash, "expiresAt": expires, "serverTime": now,
+            "account": account_pub, "assets": assets}
+
+
 def gw_signed_response(session, seq, nonce, result, assets, now):
     body = {"ok": True, "seq": seq, "nonce": nonce, "serverTime": now, "result": result, "assets": assets}
     sig = gw_mac_hex(session["key"], f"{GW_CTX_RESPONSE}{session['session_id']}|{gw_sha_hex(gw_canon(body).encode('utf-8'))}")
@@ -1446,6 +1505,8 @@ class Handler(BaseHTTPRequestHandler):
                     return self.json(200, gateway_challenge(ip, body))
                 if path == "/api/game/gateway/login":
                     return self.json(200, gateway_login(ip, body))
+                if path == "/api/game/gateway/launcher_login":
+                    return self.json(200, gateway_launcher_login(ip, body))
                 if path == "/api/game/gateway/action":
                     return self.json(200, gw_action(ip, body))
                 return self.err(404, "网关接口不存在")
@@ -1527,6 +1588,40 @@ class Handler(BaseHTTPRequestHandler):
             user = {"id": uid, "username": username, "email": email, "createdAt": now, "lastLoginAt": now, "emailUpdatedAt": None}
             return self.json(200, {"ok": True, "user": user_public(user)},
                              headers=[("Set-Cookie", cookie_header(token, exp))])
+
+        if path == "/api/auth/launcher/login" and method == "POST":
+            body = self.read_json()
+            raw_ident = body.get("account")
+            if raw_ident is None or raw_ident == "":
+                raw_ident = body.get("email")
+            if raw_ident is None or raw_ident == "":
+                raw_ident = body.get("username")
+            ident = str(raw_ident or "").strip()
+            password = body.get("password") or ""
+            if not ident or not password:
+                return self.err(400, "请输入邮箱/用户名和密码")
+            if "@" in ident:
+                ident = norm_email(ident)
+                if not valid_email(ident):
+                    return self.err(400, "请输入正确的邮箱地址或用户名")
+            elif not valid_username(ident):
+                return self.err(400, "请输入正确的邮箱地址或用户名")
+            key = ip + "|" + ident.lower()
+            if login_blocked(key):
+                return self.err(429, "登录尝试过多，请 10 分钟后再试")
+            with DB_LOCK, db() as conn:
+                row = conn.execute("SELECT * FROM users WHERE email=? OR username=? COLLATE NOCASE", (ident, ident)).fetchone()
+            if not row or not verify_password(password, row["password_hash"]):
+                login_failed(key)
+                return self.err(401, "邮箱/用户名或密码错误")
+            login_success(key)
+            now = int(time.time())
+            with DB_LOCK, db() as conn:
+                conn.execute("UPDATE users SET last_login_at=? WHERE id=?", (now, row["id"]))
+            token, exp = create_session(row["id"], ip, "GZL-Launcher/" + (ua or "")[:120])
+            user = {"id": row["id"], "username": row["username"], "email": row["email"], "createdAt": row["created_at"],
+                    "lastLoginAt": now, "emailUpdatedAt": row["email_updated_at"]}
+            return self.json(200, {"ok": True, "token": token, "expiresAt": exp, "account": user_public(user)})
 
         if path == "/api/auth/login" and method == "POST":
             body = self.read_json()

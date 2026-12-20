@@ -41,9 +41,11 @@ public class TitleScreen extends Screen {
     @Override protected void m_7856_() {
         openingWorld = false;
         try { steel.client.SteelKeyPolicy.apply(); } catch (Throwable ignored) {}
-        // 强制登录门禁：未登录/未连接服务器时不进入机库，直接到登录界面
+        // 强制登录门禁：先尝试启动器账号免登录；没有启动器 session 或失败才到登录界面
         if (!GzlGateway.isAuthenticated()) {
-            GzlGateway.showLogin("请先登录 GZL 账号并连接服务器");
+            if (!steel.client.SteelLauncherAutoLogin.tryAutoLogin()) {
+                GzlGateway.showLogin("请先登录 GZL 账号并连接服务器");
+            }
         }
     }
 

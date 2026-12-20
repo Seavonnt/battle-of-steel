@@ -32,7 +32,8 @@ docs/POST_BUILD.md  后期构建：把客户端打入启动器（完整包）
 docs/RELEASE.md     完整客户端分卷、校验与 GitHub Release 发布流程
 docs/ARCHITECTURE.md 改造内容与模块说明
 docs/WINDOWS.md     Windows 版（JAR 本体 + BAT/PowerShell 启动）打包说明
-docs/SEPARATED.md   启动器与游戏本体分离版：服务器 downloads/ 拆分、启动器自动下载游戏、部署说明
+docs/SEPARATED.md   启动器与游戏本体分离版：ModelScope 下载节点、启动器自动下载游戏
+ docs/ACCOUNT-LOGIN.md 启动器内 GZL 账号登录、多账号切换、游戏免登录协议与部署说明
 src/postbuild/      后期构建脚本：从完整包解压重组出 launcher / game
 ```
 
