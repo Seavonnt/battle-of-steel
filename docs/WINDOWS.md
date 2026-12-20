@@ -32,3 +32,8 @@ Windows 版不重写游戏逻辑，也不包含 macOS 启动器；直接复用�
 
 - 已在 macOS 上完成：Windows JRE 解压与 `java.exe` 存在性、7 个 x64 DLL 提取、classpath/module path 生成（109 / 8 条）、PS1 UTF-8 BOM、zip 内启动脚本/资源检查。
 - 启动器已在本机以 Java 17 headless 快照渲染验证 UI（home/settings/updates），并通过 `--release 17` 编译；尚未在真实 Windows 机器上做启动/登录/渲染/帧率验证；首次真机测试请附 `logs\latest.log` 与 `hs_err_pid*.log`（如有）。
+
+## 渲染后端（Metal / DX11 / DX12）
+
+- macOS：WineMetalGL（Metal 转译，默认）/ OpenGL 回退；Apple Silicon + Forge 1.20.1 无原生 Metal 渲染器，Mercury 等同样基于 WineMetalGL。
+- Windows：APIRender（`mods/apirender-5.0.0r.jar`，Forge 1.20.1 通用，LGPL-3.0-only）提供 DirectX 12 / DirectX 11 / Vulkan；启动器在 `config/dx12gl/config.properties` 写 `enabled=true` 与 `api=dx12|dx11|opengl`；DX12 支持光影，DX11 不支持光影；首次使用 DX 需启动两次；失败回退 OpenGL。

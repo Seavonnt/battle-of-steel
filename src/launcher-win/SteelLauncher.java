@@ -89,6 +89,7 @@ public class SteelLauncher {
         Integer onlineCount = null; List<String> onlineNames = new ArrayList<>();
         String status = "准备就绪"; boolean isRunning = false; String lastError = null;
         int memoryGB = 8; boolean fullscreen = true, autoCheck = true; String resolution = "";
+        String renderMode = "dx12"; // opengl / dx11 / dx12 (APIRender)
         List<String> resolutions = new ArrayList<>();
         String[] logs = new String[0]; final List<String> logBuf = new ArrayList<>();
         Process proc; Thread reader; ProcessBuilder pb;
@@ -102,6 +103,7 @@ public class SteelLauncher {
         Rectangle rLogClose = new Rectangle(), rLogOpen = new Rectangle();
         Rectangle rMemMinus = new Rectangle(), rMemPlus = new Rectangle();
         Rectangle rFs = new Rectangle(), rAuto = new Rectangle(), rResPrev = new Rectangle(), rResNext = new Rectangle();
+        Rectangle rRenderGL = new Rectangle(), rRenderDX11 = new Rectangle(), rRenderDX12 = new Rectangle();
         Rectangle rCheck2 = new Rectangle(), rDownload = new Rectangle(), rSite = new Rectangle(), rAccount = new Rectangle();
         Rectangle rClose = new Rectangle(14, 14, 12, 12), rMin = new Rectangle(34, 14, 12, 12);
         Rectangle[] rNotes = new Rectangle[4];
@@ -182,10 +184,11 @@ public class SteelLauncher {
                 m = Pattern.compile("\"fullscreen\"\\s*:\\s*(true|false)").matcher(s); if (m.find()) fullscreen = Boolean.parseBoolean(m.group(1));
                 m = Pattern.compile("\"autoCheck\"\\s*:\\s*(true|false)").matcher(s); if (m.find()) autoCheck = Boolean.parseBoolean(m.group(1));
                 m = Pattern.compile("\"fullscreenResolution\"\\s*:\\s*\"([^\"]*)\"").matcher(s); if (m.find()) resolution = m.group(1);
+                m = Pattern.compile("\"renderMode\"\\s*:\\s*\"([^\"]*)\"").matcher(s); if (m.find()) { String r = m.group(1); if (r.equals("opengl") || r.equals("dx11") || r.equals("dx12")) renderMode = r; }
             } catch (Exception ignored) {}
         }
         void saveConfig() {
-            String s = "{\n  \"memoryGB\" : " + memoryGB + ",\n  \"fullscreen\" : " + fullscreen + ",\n  \"autoCheck\" : " + autoCheck + ",\n  \"fullscreenResolution\" : \"" + resolution + "\"\n}";
+            String s = "{\n  \"memoryGB\" : " + memoryGB + ",\n  \"fullscreen\" : " + fullscreen + ",\n  \"autoCheck\" : " + autoCheck + ",\n  \"fullscreenResolution\" : \"" + resolution + "\",\n  \"renderMode\" : \"" + renderMode + "\"\n}";
             writeFile(gameDir.resolve("config/launcher.json"), s);
         }
         void buildResolutions() {
@@ -210,7 +213,24 @@ public class SteelLauncher {
                 if (!ok) for (String r : list) if (r.startsWith(size + "@")) { resolution = r; break; }
             }
         }
+        void applyRenderMode() {
+            try {
+                Path dir = gameDir.resolve("config/dx12gl"); Files.createDirectories(dir);
+                Path p = dir.resolve("config.properties");
+                List<String> lines = new ArrayList<>();
+                if (Files.exists(p)) lines = new ArrayList<>(Arrays.asList(readFile(p).split("\n", -1)));
+                boolean sawEnabled = false, sawApi = false;
+                for (int i = 0; i < lines.size(); i++) {
+                    if (lines.get(i).startsWith("enabled=")) { lines.set(i, "enabled=true"); sawEnabled = true; }
+                    else if (lines.get(i).startsWith("api=")) { lines.set(i, "api=" + renderMode); sawApi = true; }
+                }
+                if (!sawEnabled) lines.add("enabled=true");
+                if (!sawApi) lines.add("api=" + renderMode);
+                writeFile(p, String.join("\n", lines));
+            } catch (Exception ignored) {}
+        }
         void applyOptions() {
+            applyRenderMode();
             try {
                 Path p = gameDir.resolve("options.txt");
                 String txt = readFile(p);
@@ -357,12 +377,22 @@ public class SteelLauncher {
                 if (rAuto.contains(x, y)) { autoCheck = !autoCheck; saveConfig(); return; }
                 if (rResPrev.contains(x, y)) { cycleRes(-1); return; }
                 if (rResNext.contains(x, y)) { cycleRes(1); return; }
+                if (rRenderGL.contains(x, y)) { setRenderMode("opengl"); return; }
+                if (rRenderDX11.contains(x, y)) { setRenderMode("dx11"); return; }
+                if (rRenderDX12.contains(x, y)) { setRenderMode("dx12"); return; }
                 if (rSite.contains(x, y)) { openUrl(SITE); return; }
                 if (rAccount.contains(x, y)) { openUrl(ACCOUNT); return; }
             } else {
                 if (rCheck2.contains(x, y)) { checkUpdate(); return; }
                 if (rDownload.contains(x, y)) { openUrl(remoteDownload.isEmpty() ? SITE : remoteDownload); return; }
             }
+        }
+        void setRenderMode(String m) {
+            if (!m.equals("opengl") && !m.equals("dx11") && !m.equals("dx12")) return;
+            renderMode = m; saveConfig(); applyRenderMode();
+            status = "渲染方式：" + (m.equals("dx12") ? "DirectX 12" : (m.equals("dx11") ? "DirectX 11" : "OpenGL")) + "（重启游戏生效）";
+            toast("已切换渲染方式，重启游戏后生效");
+            repaint();
         }
         void cycleRes(int d) {
             if (resolutions.isEmpty()) return;
@@ -636,9 +666,16 @@ public class SteelLauncher {
             button(g, rMemMinus, "−", false, in(rMemMinus), false); button(g, rMemPlus, "+", false, in(rMemPlus), false);
             ctxt(g, memoryGB + " GB", W - 122, y + 24, 12f, Font.BOLD, GOLDHI);
             g.setColor(A(LINE, .5f)); g.fillRect(x + 16, y + 48, W - x - 54, 1);
-            // render row
-            y = 222; txt(g, "渲染方式", x + 16, y + 14, 12f, Font.BOLD, TEXT); txt(g, "Windows 使用原生 OpenGL 渲染（已保留 AcceleratedRendering / Embeddium / Oculus / BSL）", x + 16, y + 30, 10f, Font.PLAIN, DIM);
-            rr(g, W - 190, y + 2, 142, 34, 8, A(GOLD, .14f)); g.setColor(A(GOLD, .7f)); g.draw(new RoundRectangle2D.Float(W - 190, y + 2, 142, 34, 8, 8)); ctxt(g, "OpenGL 原生", W - 119, y + 24, 11f, Font.BOLD, GOLDHI);
+            // render row: OpenGL / DirectX 11 / DirectX 12 (APIRender)
+            y = 222; txt(g, "渲染方式", x + 16, y + 14, 12f, Font.BOLD, TEXT);
+            txt(g, "DirectX 12 支持光影与更高帧率（推荐）；DirectX 11 不支持光影；OpenGL 为兼容回退。修改后需重启游戏；首次使用 DX 请启动两次。", x + 16, y + 30, 9.2f, Font.PLAIN, DIM);
+            int bw = 82, bh = 32, bx = W - 38 - (bw * 3 + 12), by = y + 3;
+            rRenderGL = new Rectangle(bx, by, bw, bh);
+            rRenderDX11 = new Rectangle(bx + bw + 6, by, bw, bh);
+            rRenderDX12 = new Rectangle(bx + (bw + 6) * 2, by, bw, bh);
+            drawRenderBtn(g, rRenderGL, "OpenGL", "opengl".equals(renderMode));
+            drawRenderBtn(g, rRenderDX11, "DX11", "dx11".equals(renderMode));
+            drawRenderBtn(g, rRenderDX12, "DX12", "dx12".equals(renderMode));
             g.setColor(A(LINE, .5f)); g.fillRect(x + 16, y + 48, W - x - 54, 1);
             // auto update
             y = 286; txt(g, "启动时自动检查更新", x + 16, y + 14, 12f, Font.BOLD, TEXT); txt(g, "连接 GZL 网关获取最新版本号与更新日志", x + 16, y + 30, 10f, Font.PLAIN, DIM);
@@ -662,6 +699,14 @@ public class SteelLauncher {
         void drawSwitch(Graphics2D g, Rectangle r, boolean on) {
             rr(g, r.x, r.y, r.width, r.height, 11, on ? C(0x1E7A54) : C(0x2C2227)); g.setColor(on ? A(GREEN, .8f) : C(0x5A3A3E)); g.draw(new RoundRectangle2D.Float(r.x, r.y, r.width, r.height, 11, 11));
             int kx = on ? r.x + r.width - 19 : r.x + 3; g.setColor(on ? C(0xE8FFF2) : C(0xC8CFD6)); g.fillOval(kx, r.y + 3, 16, 16);
+        }
+
+        void drawRenderBtn(Graphics2D g, Rectangle r, String label, boolean on) {
+            boolean hv = in(r);
+            rr(g, r.x, r.y, r.width, r.height, 8, on ? A(GOLD, .20f) : (hv ? C(0x233548) : C(0x101A25)));
+            g.setColor(on ? GOLDHI : (hv ? A(GOLD, .6f) : A(LINE, .9f))); g.setStroke(new BasicStroke(on ? 1.4f : 1f));
+            g.draw(new RoundRectangle2D.Float(r.x, r.y, r.width, r.height, 8, 8));
+            ctxt(g, label, r.x + r.width / 2f, r.y + 21, 11f, on ? Font.BOLD : Font.PLAIN, on ? GOLDHI : (hv ? TEXT : MUTED));
         }
 
         void paintUpdates(Graphics2D g, int x, int W, int H) {
