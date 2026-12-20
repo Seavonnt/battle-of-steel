@@ -51,7 +51,7 @@ cd "/Users/seavont/Desktop/钢铁战役/tools/launcher"
 ./package_embedded.sh "/tmp/steel_client_release/钢铁战役" "/Users/seavont/Desktop/钢铁战役-发布/启动器完整包" 1.3.23
 ```
 
-- 生成 `钢铁战役启动器-v1.3.23.zip.partaa/partab`（每个 ≤1.8 GiB）与 `SHA256SUMS.txt`
+- 生成 `BattleOfSteel-launcher-v1.3.23.zip.partaa/partab`（每个 ≤1.8 GiB）与 `SHA256SUMS.txt`
 - 启动器 app 内含 `Contents/Resources/game/` 完整客户端；首次打开/版本变化时自动安装到 `~/Library/Application Support/GZL/BattleOfSteel`（保留存档、options、账号配置）
 - 源码仓库仍只含自有代码；MC/Forge/Mod/资源/光影只作为构建原料在打包阶段放入启动器
 - 可用环境变量调试：`STEEL_FORCE_EMBEDDED=1`、`STEEL_MANAGED_DIR=/tmp/xxx`、`STEEL_AUTO_INSTALL=1`

@@ -8,7 +8,7 @@ GAME="${1:-/tmp/steel_client_release/钢铁战役}"
 OUT="${2:-/Users/seavont/Desktop/钢铁战役-发布/启动器完整包}"
 VERSION="${3:-1.3.23}"
 APPNAME="钢铁战役启动器.app"
-ZIPNAME="钢铁战役启动器-v${VERSION}.zip"
+ZIPNAME="BattleOfSteel-launcher-v${VERSION}.zip"
 
 [ -f "$GAME/launch_title.sh" ] || { echo "缺少干净客户端目录: $GAME"; exit 1; }
 echo "[1/5] 构建启动器（小体积，仅 UI）..."
