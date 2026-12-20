@@ -9,7 +9,9 @@ final class Bridge: NSObject, URLSessionDelegate {
     weak var webView: WKWebView?
 
     private(set) var gameDir: URL
-    private let managedGameDir: URL
+    private var managedGameDir: URL
+    private let defaultManagedGameDir: URL
+    private let installPathEnvLocked: Bool
     private let embeddedGameURL: URL?
     private var needsInstall = false
     private var isInstalling = false
@@ -53,14 +55,21 @@ final class Bridge: NSObject, URLSessionDelegate {
 
     override init() {
         let fm = FileManager.default
-        // 1) 完整客户端安装目录（嵌入启动器时首次安装/更新到这里；可用 STEEL_MANAGED_DIR 覆盖测试）
+        // 1) 完整客户端安装目录（嵌入启动器时首次安装/更新到这里；可改路径；STEEL_MANAGED_DIR 仅用于测试覆盖）
         let support = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Library/Application Support")
-        var managed = support.appendingPathComponent("GZL/BattleOfSteel", isDirectory: true)
+        let defaultManaged = support.appendingPathComponent("GZL/BattleOfSteel", isDirectory: true)
+        defaultManagedGameDir = defaultManaged
+        var managed = defaultManaged
+        var pathLocked = false
         if let env = ProcessInfo.processInfo.environment["STEEL_MANAGED_DIR"], !env.isEmpty {
             managed = URL(fileURLWithPath: env, isDirectory: true)
+            pathLocked = true
+        } else if let saved = UserDefaults.standard.string(forKey: "steelInstallPath"), saved.hasPrefix("/") {
+            managed = URL(fileURLWithPath: saved, isDirectory: true)
         }
         managedGameDir = managed
+        installPathEnvLocked = pathLocked
         // 2) 启动器内嵌的完整客户端（Contents/Resources/game）
         let resGame = Bundle.main.resourceURL?.appendingPathComponent("game", isDirectory: true)
         let embedded: URL? = {
@@ -68,19 +77,24 @@ final class Bridge: NSObject, URLSessionDelegate {
             return g
         }()
         embeddedGameURL = embedded
-        // 3) 已有可运行的游戏目录：环境变量 / 应用旁边 / 桌面开发目录 / 当前目录
+        // 3) 游戏目录：
+        //    - 嵌入版（发布给玩家）：始终使用安装目录（默认 Application Support，可改）；不因为本机还放着开发目录就绕过安装/路径设置
+        //    - 开发版（小启动器，无内嵌）：自动找可运行游戏目录（STEEL_GAME_DIR / 应用旁边 / 桌面开发目录 / 当前目录）
         var found: URL? = nil
-        if ProcessInfo.processInfo.environment["STEEL_FORCE_EMBEDDED"] != "1" {
+        let forceEmbedded = ProcessInfo.processInfo.environment["STEEL_FORCE_EMBEDDED"] == "1"
+        if !forceEmbedded, let eg = ProcessInfo.processInfo.environment["STEEL_GAME_DIR"], !eg.isEmpty {
+            let c = URL(fileURLWithPath: eg)
+            if fm.fileExists(atPath: c.appendingPathComponent("launch_title.sh").path),
+               fm.fileExists(atPath: c.appendingPathComponent("libraries").path) { found = c }
+        }
+        if found == nil && !forceEmbedded && embedded == nil {
             var candidates: [URL] = []
-            if let eg = ProcessInfo.processInfo.environment["STEEL_GAME_DIR"], !eg.isEmpty { candidates.append(URL(fileURLWithPath: eg)) }
             candidates.append(Bundle.main.bundleURL.deletingLastPathComponent())
             candidates.append(URL(fileURLWithPath: "/Users/seavont/Desktop/钢铁战役"))
             candidates.append(URL(fileURLWithPath: fm.currentDirectoryPath))
             for c in candidates {
-                if fm.fileExists(atPath: c.appendingPathComponent("launch_title.sh").path) {
-                    // 启动器自身所在目录若只是空壳（没有 libraries/mods），跳过
-                    if fm.fileExists(atPath: c.appendingPathComponent("libraries").path) { found = c; break }
-                }
+                if fm.fileExists(atPath: c.appendingPathComponent("launch_title.sh").path),
+                   fm.fileExists(atPath: c.appendingPathComponent("libraries").path) { found = c; break }
             }
         }
         if let f = found {
@@ -205,6 +219,12 @@ final class Bridge: NSObject, URLSessionDelegate {
     func start() {
         guard !started else { return }
         started = true
+        // 测试钩子：自动切换/恢复安装路径（不暴露在 UI；不写偏好时可配合 STEEL_TEST_NO_SAVE=1）
+        if let tp = ProcessInfo.processInfo.environment["STEEL_INSTALL_PATH_TEST"], !tp.isEmpty {
+            applyInstallPath(target: URL(fileURLWithPath: tp, isDirectory: true), isReset: false)
+        } else if ProcessInfo.processInfo.environment["STEEL_RESET_INSTALL_PATH"] == "1" {
+            applyInstallPath(target: defaultManagedGameDir, isReset: true)
+        }
         if ProcessInfo.processInfo.environment["STEEL_AUTO_INSTALL"] == "1" && needsInstall {
             installClient()
         }
@@ -258,6 +278,10 @@ final class Bridge: NSObject, URLSessionDelegate {
             "needsInstall": needsInstall,
             "isInstalling": isInstalling,
             "managedGameDir": managedGameDir.path,
+            "defaultManagedDir": defaultManagedGameDir.path,
+            "isCustomInstallPath": managedGameDir.standardizedFileURL.path != defaultManagedGameDir.standardizedFileURL.path,
+            "installPathEnvLocked": installPathEnvLocked,
+            "canChangeInstallPath": embeddedGameURL != nil && !installPathEnvLocked && !isInstalling && !isRunning && !externalRunning,
             "hasEmbeddedGame": embeddedGameURL != nil
         ]
         if let c = onlineCount { d["onlineCount"] = c }
@@ -288,6 +312,10 @@ final class Bridge: NSObject, URLSessionDelegate {
             launch()
         case "install":
             installClient()
+        case "chooseInstallPath":
+            chooseInstallPath()
+        case "resetInstallPath":
+            resetInstallPath()
         case "stop":
             stopGame()
         case "checkUpdate":
@@ -329,6 +357,183 @@ final class Bridge: NSObject, URLSessionDelegate {
             logs.removeAll(); pushState()
         default: break
         }
+    }
+
+    // MARK: install path (更改游戏安装路径)
+    private func installPathHasGame(_ dir: URL) -> Bool {
+        let fm = FileManager.default
+        return fm.fileExists(atPath: dir.appendingPathComponent("launch_title.sh").path)
+            && fm.fileExists(atPath: dir.appendingPathComponent("libraries").path)
+    }
+
+    private func versionAt(_ dir: URL) -> String {
+        (try? String(contentsOf: dir.appendingPathComponent("config/steel_client_version.txt"), encoding: .utf8))?
+            .split(separator: "\n").first.map { String($0).trimmingCharacters(in: .whitespacesAndNewlines) } ?? ""
+    }
+
+    private func hashAt(_ dir: URL) -> String {
+        let lines = ((try? String(contentsOf: dir.appendingPathComponent("config/steel_client_version.txt"), encoding: .utf8)) ?? "")
+            .split(separator: "\n").map { String($0).trimmingCharacters(in: .whitespacesAndNewlines) }
+        return lines.count > 1 ? lines[1] : ""
+    }
+
+    /// 重新计算当前安装目录是否需要安装/更新（仅嵌入版 + 当前运行目录=安装目录时）。
+    private func recomputeNeedsInstall() {
+        guard let emb = embeddedGameURL, gameDir.standardizedFileURL.path == managedGameDir.standardizedFileURL.path else {
+            needsInstall = false
+            return
+        }
+        if !installPathHasGame(managedGameDir) { needsInstall = true; return }
+        let installed = versionAt(managedGameDir), payload = versionAt(emb)
+        needsInstall = !payload.isEmpty && installed != payload
+    }
+
+    private func saveInstallPath() {
+        if ProcessInfo.processInfo.environment["STEEL_TEST_NO_SAVE"] == "1" { return }
+        if managedGameDir.standardizedFileURL.path == defaultManagedGameDir.standardizedFileURL.path {
+            UserDefaults.standard.removeObject(forKey: "steelInstallPath")
+        } else {
+            UserDefaults.standard.set(managedGameDir.path, forKey: "steelInstallPath")
+        }
+    }
+
+    private func showAlert(_ title: String, _ message: String) {
+        let a = NSAlert()
+        a.messageText = title
+        a.informativeText = message
+        a.alertStyle = .warning
+        a.addButton(withTitle: "知道了")
+        if let w = window { a.beginSheetModal(for: w, completionHandler: nil) } else { a.runModal() }
+    }
+
+    func chooseInstallPath() {
+        guard embeddedGameURL != nil else {
+            showAlert("当前启动器不含游戏", "只有“启动器完整包”支持更改游戏安装路径。")
+            return
+        }
+        guard !installPathEnvLocked else {
+            showAlert("安装路径已被环境变量指定", "当前通过 STEEL_MANAGED_DIR 指定安装目录，移除该环境变量后可在界面更改。")
+            return
+        }
+        guard !isInstalling else { return }
+        guard !isRunning, !externalRunning else {
+            showAlert("游戏正在运行", "请先退出游戏，再更改安装路径。")
+            return
+        }
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.allowsMultipleSelection = false
+        panel.canCreateDirectories = true
+        panel.prompt = "选择此目录"
+        panel.message = "选择《钢铁战役》的安装目录（支持新建文件夹；已有游戏目录可直接选择）"
+        panel.directoryURL = managedGameDir.deletingLastPathComponent()
+        let finish: (NSApplication.ModalResponse) -> Void = { [weak self] resp in
+            guard let self, resp == .OK, let url = panel.url else { return }
+            self.applyInstallPath(target: url, isReset: false)
+        }
+        if let w = window {
+            panel.beginSheetModal(for: w, completionHandler: finish)
+        } else {
+            finish(panel.runModal())
+        }
+    }
+
+    func resetInstallPath() {
+        guard embeddedGameURL != nil else { return }
+        guard !installPathEnvLocked else { return }
+        guard !isInstalling, !isRunning, !externalRunning else { return }
+        applyInstallPath(target: defaultManagedGameDir, isReset: true)
+    }
+
+    private func applyInstallPath(target rawTarget: URL, isReset: Bool) {
+        let fm = FileManager.default
+        let target = rawTarget.standardizedFileURL
+        let old = managedGameDir.standardizedFileURL
+        guard target.path != old.path else { return }
+        // 防止选到当前目录的子目录/父目录
+        if target.path.hasPrefix(old.path + "/") || old.path.hasPrefix(target.path + "/") {
+            showAlert("无法使用该目录", "新路径不能是当前安装目录的子目录或父目录。")
+            return
+        }
+        // 检查目标目录
+        var targetIsDir = false, targetEmpty = true, targetExists = false
+        if let attrs = try? fm.attributesOfItem(atPath: target.path) {
+            targetExists = true
+            targetIsDir = (attrs[.type] as? FileAttributeType) == .typeDirectory
+            if !targetIsDir { showAlert("无法使用该路径", "所选路径不是文件夹。"); return }
+            targetEmpty = ((try? fm.contentsOfDirectory(atPath: target.path))?.isEmpty ?? false)
+        }
+        let targetHasGame = installPathHasGame(target)
+        let oldHasGame = installPathHasGame(old)
+        if targetExists && !targetHasGame && !targetEmpty {
+            showAlert("目标目录非空", "请选择空目录、新文件夹，或一个已有的《钢铁战役》游戏目录。")
+            return
+        }
+        // 1) 目标已有游戏：直接切换（不移动旧目录）
+        if targetHasGame {
+            managedGameDir = target
+            saveInstallPath()
+            gameDir = target
+            loadFiles()
+            recomputeNeedsInstall()
+            lastError = nil
+            status = isReset ? "已恢复默认安装路径" : "已切换安装路径"
+            pushState()
+            return
+        }
+        // 2) 当前目录有游戏：迁移到新路径（保留存档/配置；同盘瞬时，跨盘复制）
+        if oldHasGame {
+            isInstalling = true
+            lastError = nil
+            status = "正在迁移客户端到新路径…"
+            pushState()
+            DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+                var err: String? = nil
+                do {
+                    try fm.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
+                    if targetExists {
+                        // 仅空目录才会走到这里
+                        try fm.removeItem(at: target)
+                    }
+                    try fm.moveItem(at: old, to: target)
+                } catch {
+                    err = error.localizedDescription
+                }
+                DispatchQueue.main.async {
+                    guard let self else { return }
+                    self.isInstalling = false
+                    if let err {
+                        self.lastError = "迁移失败：" + err
+                        self.status = "迁移失败"
+                        self.pushState()
+                        self.showAlert("迁移游戏失败", err + "\n\n原目录保持不变，请检查目标磁盘空间/权限后重试。")
+                        return
+                    }
+                    self.managedGameDir = target
+                    self.saveInstallPath()
+                    self.gameDir = target
+                    self.loadFiles()
+                    self.recomputeNeedsInstall()
+                    self.lastError = nil
+                    self.status = isReset ? "已迁移回默认安装路径" : "已迁移到新安装路径"
+                    self.pushState()
+                }
+            }
+            return
+        }
+        // 3) 当前还没安装：只更改路径，之后点“安装并启动”安装到这里
+        managedGameDir = target
+        saveInstallPath()
+        gameDir = target
+        if let emb = embeddedGameURL {
+            localVersion = versionAt(emb)
+            localHash = hashAt(emb)
+        }
+        recomputeNeedsInstall()
+        lastError = nil
+        status = "安装路径已更改，点击“安装并启动”安装客户端"
+        pushState()
     }
 
     // MARK: update / online
@@ -446,6 +651,7 @@ final class Bridge: NSObject, URLSessionDelegate {
                     self.needsInstall = true
                     self.pushState()
                 } else {
+                    self.gameDir = self.managedGameDir
                     self.needsInstall = false
                     self.status = "客户端已安装 / 已更新"
                     self.loadFiles()
@@ -631,7 +837,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
                 "fullscreen": true, "fullscreenResolution": "3456x2234@120:24",
                 "displayModes": [["label": "3456 × 2234 · 120 Hz", "value": "3456x2234@120:24"], ["label": "2992 × 1934 · 120 Hz", "value": "2992x1934@120:24"], ["label": "2624 × 1696 · 120 Hz", "value": "2624x1696@120:24"], ["label": "1920 × 1080 · 60 Hz", "value": "1920x1080@60:24"]],
                 "gameDir": "/Users/seavont/Desktop/钢铁战役", "launchScript": "launch_title.sh", "logs": [],
-                "needsInstall": false, "isInstalling": false, "hasEmbeddedGame": true
+                "needsInstall": false, "isInstalling": false, "hasEmbeddedGame": true,
+                "managedGameDir": "/Users/seavont/Library/Application Support/GZL/BattleOfSteel",
+                "defaultManagedDir": "/Users/seavont/Library/Application Support/GZL/BattleOfSteel",
+                "isCustomInstallPath": false, "installPathEnvLocked": false, "canChangeInstallPath": true
             ]
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.1) {
                 if let data = try? JSONSerialization.data(withJSONObject: mock), let json = String(data: data, encoding: .utf8) {
@@ -653,8 +862,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
             return
         }
 
-        win.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
+        if ProcessInfo.processInfo.environment["STEEL_TEST_HIDDEN"] == "1" {
+            win.orderBack(nil)
+        } else {
+            win.makeKeyAndOrderFront(nil)
+            NSApp.activate(ignoringOtherApps: true)
+        }
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }

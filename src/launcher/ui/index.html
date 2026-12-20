@@ -478,6 +478,18 @@ input[type=range]:hover::-webkit-slider-thumb{transform:scale(1.12)}
             </div>
           </div>
         </div>
+        <div class="card set-panel" id="install-panel" style="display:none">
+          <div class="set-cap">游戏安装位置</div>
+          <div class="set-row">
+            <div class="set-ico"><svg viewBox="0 0 24 24"><path d="M3 5h7l2 2h9v12H3V5Zm2 4v8h14V9H5Z"/></svg></div>
+            <div class="set-text"><div class="set-title">当前安装目录</div><div class="set-desc" id="install-path" style="word-break:break-all;color:#c9d3dd">—</div><div class="set-desc" style="margin-top:5px">首次安装/更新会安装到这里；更改路径时会迁移现有游戏（保留存档、options 与账号配置）。</div></div>
+          </div>
+          <div class="btn-row" style="margin-top:13px">
+            <button class="btn primary" id="btn-change-path"><svg viewBox="0 0 24 24"><path d="M3 5h7l2 2h9v12H3V5Zm2 4v8h14V9H5Z"/></svg>更改路径…</button>
+            <button class="btn" id="btn-reset-path"><svg viewBox="0 0 24 24"><path d="M12 5V2L7 6l5 4V7a5 5 0 1 1-5 5H5a7 7 0 1 0 7-7Z"/></svg>恢复默认路径</button>
+            <span class="set-desc" id="install-extra" style="align-self:center"></span>
+          </div>
+        </div>
         <div class="card set-panel">
           <div class="set-cap">启动与目录</div>
           <div class="btn-row">
@@ -486,7 +498,7 @@ input[type=range]:hover::-webkit-slider-thumb{transform:scale(1.12)}
             <button class="btn" id="set-reset"><svg viewBox="0 0 24 24"><path d="M12 5V2L7 6l5 4V7a5 5 0 1 1-5 5H5a7 7 0 1 0 7-7Z"/></svg>恢复默认</button>
           </div>
         </div>
-        <div class="hint"><svg viewBox="0 0 24 24"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20Zm-1 15h2v-2h-2v2Zm0-4h2V7h-2v6Z"/></svg><span>启动脚本：<code id="cfg-script">launch_title.sh</code> · 渲染方式 / 全屏分辨率在下次启动游戏时生效（脚本只负责拉起游戏进程）</span></div>
+        <div class="hint"><svg viewBox="0 0 24 24"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20Zm-1 15h2v-2h-2v2Zm0-4h2V7h-2v6Z"/></svg><span>启动脚本：<code id="cfg-script">launch_title.sh</code> · 渲染方式 / 全屏分辨率在下次启动游戏时生效；更改安装路径会迁移现有游戏并保留存档/账号</span></div>
       </section>
 
       <!-- UPDATES -->
@@ -543,7 +555,7 @@ input[type=range]:hover::-webkit-slider-thumb{transform:scale(1.12)}
 /* ---------- native bridge ---------- */
 const bridge = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.steel;
 function send(type, extra){ try { if (bridge) bridge.postMessage(Object.assign({type}, extra||{})); } catch(e){} }
-let S = { username:"Player", localVersion:"1.3.22", localHash:"", remoteVersion:"", remoteNotes:"", remoteDownload:"", updatePhase:"idle", isRunning:false, externalRunning:false, status:"准备就绪", memoryGB:8, useMetal:true, autoCheck:true, fullscreen:true, fullscreenResolution:"", displayModes:[], logs:[], gameDir:"/Users/seavont/Desktop/钢铁战役", launchScript:"launch_title.sh", onlineCount:null, onlineNames:[], launchStartedAt:0, needsInstall:false, isInstalling:false, hasEmbeddedGame:false };
+let S = { username:"Player", localVersion:"1.3.22", localHash:"", remoteVersion:"", remoteNotes:"", remoteDownload:"", updatePhase:"idle", isRunning:false, externalRunning:false, status:"准备就绪", memoryGB:8, useMetal:true, autoCheck:true, fullscreen:true, fullscreenResolution:"", displayModes:[], logs:[], gameDir:"/Users/seavont/Desktop/钢铁战役", launchScript:"launch_title.sh", onlineCount:null, onlineNames:[], launchStartedAt:0, needsInstall:false, isInstalling:false, hasEmbeddedGame:false, managedGameDir:"", defaultManagedDir:"", isCustomInstallPath:false, installPathEnvLocked:false, canChangeInstallPath:false };
 let currentPage = "home";
 let stopConfirmOpen = false;
 let logOpen = false;
@@ -656,6 +668,16 @@ function render(){
   $("#render-metal").classList.toggle("on", !!S.useMetal);
   $("#render-gl").classList.toggle("on", !S.useMetal);
   renderResolution();
+  // install path
+  const ipanel = $("#install-panel");
+  if (ipanel) ipanel.style.display = S.hasEmbeddedGame ? "" : "none";
+  const ipath = $("#install-path"); if (ipath) ipath.textContent = S.managedGameDir || S.gameDir || "—";
+  const iextra = $("#install-extra");
+  const ipBusy = !!(S.isInstalling || running || S.externalRunning || S.installPathEnvLocked);
+  if (iextra) iextra.textContent = S.installPathEnvLocked ? "（由 STEEL_MANAGED_DIR 指定，不可在界面修改）" : (S.isCustomInstallPath ? "当前为自定义路径" : "默认路径");
+  const bcp = $("#btn-change-path"), brp = $("#btn-reset-path");
+  if (bcp) { bcp.disabled = ipBusy || !S.canChangeInstallPath; bcp.style.opacity = bcp.disabled ? ".45" : ""; }
+  if (brp) { brp.disabled = ipBusy || !S.isCustomInstallPath; brp.style.opacity = brp.disabled ? ".45" : ""; }
   $("#cfg-script").textContent = S.launchScript || "launch_title.sh";
 
   // updates page
@@ -776,6 +798,8 @@ $("#render-metal").addEventListener("click", () => { if (S.useMetal) return; sen
 $("#render-gl").addEventListener("click", () => { if (!S.useMetal) return; send("setConfig", {useMetal: false}); toast("已切换：OpenGL 兼容模式"); });
 $("#sw-auto").addEventListener("click", () => { send("setConfig", {autoCheck: !S.autoCheck}); toast(!S.autoCheck ? "已开启自动检查更新" : "已关闭自动检查更新"); });
 $("#sw-fullscreen").addEventListener("click", () => { send("setConfig", {fullscreen: !S.fullscreen}); toast(!S.fullscreen ? "已设置：全屏显示（下次启动生效）" : "已设置：窗口模式（下次启动生效）"); });
+$("#btn-change-path").addEventListener("click", () => { if (S.canChangeInstallPath) send("chooseInstallPath"); });
+$("#btn-reset-path").addEventListener("click", () => { if (S.isCustomInstallPath && !S.isInstalling && !S.isRunning && !S.externalRunning) send("resetInstallPath"); });
 $("#set-open-config").addEventListener("click", () => send("openConfigDir"));
 $("#set-open-logs").addEventListener("click", () => send("openLogsDir"));
 $("#set-reset").addEventListener("click", () => { send("setConfig", {memoryGB:8, useMetal:true, autoCheck:true}); toast("已恢复默认设置"); });
