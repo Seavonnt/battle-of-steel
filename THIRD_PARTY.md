@@ -6,7 +6,7 @@
 - **YWZJ Vehicle 0.6.2.1**、**YWZJ RVP 1.0.0_preview_0.6.2.1**、**SnAssets 1.0.3**、**wtarmor 1.0.0**（第三方载具/装甲 Mod）
 - **BSL v10.1.9** 光影包、**Optimum Realism R4.2.2 64x**、**Dramatic Skys** 资源包
 - AcceleratedRendering-Turned、Embeddium、Oculus、ModernFix、FerriteCore、BadOptimizations、Saturn、EntityCulling、Canary、smoothterrain、hidelabels 等优化/渲染 Mod
-- JDK/JRE 运行环境
+- JDK/JRE 运行环境（完整客户端内已内置 Temurin 17.0.21.1 JRE，位于 `runtime/`，GPLv2+Classpath；源码包不含 JRE 二进制）
 
 以上仅存在于完整客户端发行包中，或由用户自备；本源码包不含其源码或二进制。**对外发布完整客户端前，请确认你拥有再分发这些内容所需的许可**（尤其 Minecraft 本体与第三方 Mod/光影/资源包的许可条款）。
 

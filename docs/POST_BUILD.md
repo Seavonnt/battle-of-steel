@@ -24,7 +24,7 @@
   4. 若 app 内嵌 `Contents/Resources/game`：使用/安装到 `~/Library/Application Support/GZL/BattleOfSteel`；
 - 首次运行或内嵌版本与已安装版本不一致：显示“安装并启动”，点击后 `rsync -a --delete` 把内嵌客户端同步到安装目录，**保留** `saves/`、`logs/`、`options.txt`、`config/gzl_remember.txt`、`config/steel_username.txt`、`config/steel_profile.json`、`config/launcher.json`、`config/steel_lineup.txt`；完成后自动启动。
 - 安装目录可通过环境变量 `STEEL_MANAGED_DIR` 覆盖（测试用）；`STEEL_FORCE_EMBEDDED=1` 强制走内嵌安装路径；`STEEL_AUTO_INSTALL=1` 用于自动化测试。
-- 不内嵌 JDK：需要系统 JDK 17，或把 Temurin 17 JRE 解压到安装目录的 `runtime/`（启动脚本优先 `runtime/bin/java`）。
+- 完整包内嵌 Temurin 17 JRE 于 `runtime/`（GPLv2+Classpath）；启动脚本优先 `runtime/bin/java`。源码仓库不含 JRE 二进制，仅发布包携带。
 - 启动脚本在安装目录中按自身位置定位 `GAME_DIR`；启动器传入 `STEEL_XMS/STEEL_XMX`、`STEEL_LAUNCHER=1`。
 
 ## 与“直接解压版”的关系
