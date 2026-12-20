@@ -5,6 +5,7 @@
 - 客户端改造代码：`src/steel/`（Java，Mixin/界面/账号网关/AI/战斗逻辑等）
 - 启动器：`src/launcher/`（AppKit + WKWebView + HTML/CSS/JS；含 `package_embedded.sh` 后期构建脚本，可把干净客户端打进 `Contents/Resources/game/`）
 - 自有补丁工具：`patches/`（`Patch*.java`、构建/导入参考脚本）
+- Windows 启动脚本与启动器：`src/windows/`（`launch.ps1`、`启动钢铁战役.bat`、`direct_start.bat`、`README-Windows.txt`）与 `src/launcher-win/`（`SteelLauncher.java`，Java Swing 启动器，`SteelLauncher.jar` 由 `build.sh` 构建）
 - 第三方渲染层：`third_party/winemetalgl/`（WineMetalGL，LGPL-3.0-or-later，按其许可证要求附带源码；其中 `Game Specific Patched Files/Minecraft (Java Edition)/` 是 WineMetalGL 上游的 Minecraft 粘合层，不是 Minecraft 本体源码）
 
 **不包含、也不会包含**：
@@ -27,6 +28,7 @@ docs/BUILD.md       构建与版本发布流程
 docs/POST_BUILD.md  后期构建：把客户端打入启动器（完整包）
 docs/RELEASE.md     完整客户端分卷、校验与 GitHub Release 发布流程
 docs/ARCHITECTURE.md 改造内容与模块说明
+docs/WINDOWS.md     Windows 版（JAR 本体 + BAT/PowerShell 启动）打包说明
 ```
 
 ## 版本与完整性

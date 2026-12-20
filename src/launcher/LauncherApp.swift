@@ -219,8 +219,18 @@ final class Bridge: NSObject, URLSessionDelegate {
         }
     }
 
+    /// 每次推送状态时重新读取本地版本文件，避免启动器长时间运行后仍显示旧版本（如实际 1.3.23 却显示 1.3.22）。
+    private func refreshVersionFromDisk() {
+        if let txt = try? String(contentsOf: versionURL, encoding: .utf8) {
+            let lines = txt.split(separator: "\n").map { String($0).trimmingCharacters(in: .whitespacesAndNewlines) }
+            if lines.count > 0, !lines[0].isEmpty { localVersion = lines[0] }
+            if lines.count > 1 { localHash = lines[1] }
+        }
+    }
+
     // MARK: state → JS
     func stateDict() -> [String: Any] {
+        refreshVersionFromDisk()
         var d: [String: Any] = [
             "username": username,
             "localVersion": localVersion,
@@ -324,6 +334,7 @@ final class Bridge: NSObject, URLSessionDelegate {
     // MARK: update / online
     func checkUpdate() {
         if updatePhase == "checking" { return }
+        refreshVersionFromDisk()
         updatePhase = "checking"; pushState()
         get("/api/game/client/version") { [weak self] obj in
             guard let self else { return }
