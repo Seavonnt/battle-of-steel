@@ -278,7 +278,7 @@ public class TechTreeScreen extends Screen {
         int ly = y + 62;
         if (unlocked) {
             gg.m_280430_(f_96547_, Component.m_237113_("状态：已解锁"), x + 10, ly, 0xFF7FE0A8);
-            gg.m_280430_(f_96547_, Component.m_237113_("左键加入出战队列"), x + 10, ly + 17, 0xFFE6E9EC);
+            gg.m_280430_(f_96547_, Component.m_237113_("按住拖拽到下方栏位"), x + 10, ly + 17, 0xFFE6E9EC);
             return;
         }
         String state;
@@ -422,11 +422,7 @@ public class TechTreeScreen extends Screen {
                 hoverB = -1; hoverR = -1;
                 return true;
             }
-            // 已解锁：单击直接加入出战队列，优先放空槽，队列满则替换当前选中的槽位；之后仍可继续按住拖到指定槽位。
-            int slot = -1;
-            for (int i = 0; i < 5; i++) if (Lineup.NAMES[i] == null) { slot = i; break; }
-            if (slot < 0) slot = Math.max(0, Math.min(4, steel.client.BattleConfig.lineupIndex));
-            Lineup.setSlot(slot, name, ICONS[mode][hoverB][hoverR], SUB[mode][hoverB][hoverR]);
+            // 已解锁：只能按住拖拽到下方出战队列栏位后才放入（单击/松手在空白处不改变队列，避免误触替换 1 栏）。
             dragB = hoverB; dragR = hoverR; dragging = true;
             return true;
         }

@@ -1,0 +1,60 @@
+name: Metal
+
+# The core on a Metal device: the GPU tests draw, compute and read back
+# through Metal on the runner's Apple silicon GPU, on macOS 15 and 26 and as
+# each Apple GPU family (the build workflow compiles and runs the host tests
+# only).
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: winemetalgl-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  gpu-tests:
+    # Every macOS the driver gates features on. The runners' GPU is a virtual
+    # Apple5 one without Metal 3, which takes every family fallback already,
+    # and WINEMETALGL_GPU_FAMILY only lowers the family, so the per-family
+    # runs of docs/testing.md are for Apple GPUs and the family table is
+    # covered by the host tests (tests/host/gpu_family_tests.cpp).
+    # 4.7.0 crashed on M1 to M4 with macOS 26 (#141), which no job ran.
+    name: Metal GPU tests (${{ matrix.os }})
+    # MetalSharp-Wine holds a copy of this source; it was tested here.
+    if: github.repository != 'metalsharp/MetalSharp-Wine'
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-26]
+    env:
+      CMAKE_BUILD_PARALLEL_LEVEL: 4
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v7
+
+      - name: Configure for the build machine
+        run: cmake -S . -B build/host -G Ninja -DCMAKE_BUILD_TYPE=Release -DWMGL_HOST_ONLY=ON
+
+      - name: Build the core and tests
+        run: cmake --build build/host --parallel 4
+
+      - name: Show the Metal device
+        # The core's view of it. The runners' virtual GPU takes the fallbacks
+        # of docs/unsupported.md#macos-15 (lodBias=0, offsets16=1), and every
+        # GPU test is required with them.
+        run: |
+          WINEMETALGL_LOG=2 ./build/host/wmgl_gpu_tests gpu_version_string 2>&1 | grep "winemetalgl:info: device"
+
+      - name: Run the GPU tests on the runner's GPU
+        run: ./build/host/wmgl_gpu_tests
+
+      - name: Run the draw overhead benchmark
+        run: WMGL_BENCH=300 ./build/host/wmgl_gpu_tests bench_draw_overhead
