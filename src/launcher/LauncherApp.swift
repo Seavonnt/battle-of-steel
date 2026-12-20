@@ -1,0 +1,679 @@
+import AppKit
+import WebKit
+import Foundation
+import CoreGraphics
+
+// MARK: - Bridge model (native side)
+final class Bridge: NSObject, URLSessionDelegate {
+    weak var window: NSWindow?
+    weak var webView: WKWebView?
+
+    private(set) var gameDir: URL
+    private let managedGameDir: URL
+    private let embeddedGameURL: URL?
+    private var needsInstall = false
+    private var isInstalling = false
+    private var process: Process?
+    private var logs: [String] = []
+    private var status = "准备就绪"
+    private var isRunning = false
+    private var externalRunning = false
+    private var lastError: String? = nil
+    private var username = "Player"
+    private var localVersion = "1.3.22"
+    private var localHash = ""
+    private var remoteVersion = ""
+    private var remoteHash = ""
+    private var remoteNotes = ""
+    private var remoteDownload = "https://frp-net.com:13522/battle-of-steel.html#download"
+    private var mandatory = false
+    private var updatePhase = "idle"
+    private var onlineCount: Int? = nil
+    private var onlineNames: [String] = []
+    private var memoryGB = 8
+    private var useMetal = true
+    private var autoCheck = true
+    private var fullscreen = true
+    private var fullscreenResolution = ""
+    private var displayModes: [[String: Any]] = []
+    private var timer: Timer?
+    private var onlineTick = 0
+    private var pushWork: DispatchWorkItem?
+    private var started = false
+    private var launchStartedAt: Double? = nil
+    private var dragStartMouse = NSPoint.zero
+    private var dragStartOrigin = NSPoint.zero
+
+    private lazy var session: URLSession = {
+        let cfg = URLSessionConfiguration.ephemeral
+        cfg.timeoutIntervalForRequest = 9
+        cfg.timeoutIntervalForResource = 12
+        return URLSession(configuration: cfg, delegate: self, delegateQueue: nil)
+    }()
+
+    override init() {
+        let fm = FileManager.default
+        // 1) 完整客户端安装目录（嵌入启动器时首次安装/更新到这里；可用 STEEL_MANAGED_DIR 覆盖测试）
+        let support = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Library/Application Support")
+        var managed = support.appendingPathComponent("GZL/BattleOfSteel", isDirectory: true)
+        if let env = ProcessInfo.processInfo.environment["STEEL_MANAGED_DIR"], !env.isEmpty {
+            managed = URL(fileURLWithPath: env, isDirectory: true)
+        }
+        managedGameDir = managed
+        // 2) 启动器内嵌的完整客户端（Contents/Resources/game）
+        let resGame = Bundle.main.resourceURL?.appendingPathComponent("game", isDirectory: true)
+        let embedded: URL? = {
+            guard let g = resGame, fm.fileExists(atPath: g.appendingPathComponent("launch_title.sh").path) else { return nil }
+            return g
+        }()
+        embeddedGameURL = embedded
+        // 3) 已有可运行的游戏目录：环境变量 / 应用旁边 / 桌面开发目录 / 当前目录
+        var found: URL? = nil
+        if ProcessInfo.processInfo.environment["STEEL_FORCE_EMBEDDED"] != "1" {
+            var candidates: [URL] = []
+            if let eg = ProcessInfo.processInfo.environment["STEEL_GAME_DIR"], !eg.isEmpty { candidates.append(URL(fileURLWithPath: eg)) }
+            candidates.append(Bundle.main.bundleURL.deletingLastPathComponent())
+            candidates.append(URL(fileURLWithPath: "/Users/seavont/Desktop/钢铁战役"))
+            candidates.append(URL(fileURLWithPath: fm.currentDirectoryPath))
+            for c in candidates {
+                if fm.fileExists(atPath: c.appendingPathComponent("launch_title.sh").path) {
+                    // 启动器自身所在目录若只是空壳（没有 libraries/mods），跳过
+                    if fm.fileExists(atPath: c.appendingPathComponent("libraries").path) { found = c; break }
+                }
+            }
+        }
+        if let f = found {
+            gameDir = f
+            needsInstall = false
+        } else if let emb = embedded {
+            gameDir = managed
+            let installed = fm.fileExists(atPath: managed.appendingPathComponent("launch_title.sh").path)
+            if !installed {
+                needsInstall = true
+            } else {
+                let installedVer = (try? String(contentsOf: managed.appendingPathComponent("config/steel_client_version.txt"), encoding: .utf8))?.split(separator: "\n").first.map(String.init) ?? ""
+                let payloadVer = (try? String(contentsOf: emb.appendingPathComponent("config/steel_client_version.txt"), encoding: .utf8))?.split(separator: "\n").first.map(String.init) ?? ""
+                needsInstall = !payloadVer.isEmpty && installedVer != payloadVer
+            }
+        } else {
+            gameDir = URL(fileURLWithPath: "/Users/seavont/Desktop/钢铁战役")
+            needsInstall = !fm.fileExists(atPath: gameDir.appendingPathComponent("launch_title.sh").path)
+        }
+        super.init()
+        buildDisplayModes()
+        loadFiles()
+    }
+
+    /// 枚举显示器支持的分辨率（每个分辨率只取最高刷新率），并读取 options.txt 当前值。
+    private func buildDisplayModes() {
+        var best: [String: (w: Int, h: Int, hz: Int)] = [:]
+        if let modes = CGDisplayCopyAllDisplayModes(CGMainDisplayID(), nil) as? [CGDisplayMode] {
+            for m in modes {
+                let w = m.width, h = m.height
+                let hz = max(1, Int(m.refreshRate.rounded()))
+                let key = "\(w)x\(h)"
+                if let old = best[key], old.hz >= hz { continue }
+                best[key] = (w, h, hz)
+            }
+        }
+        let arr = best.values.map { ["w": $0.w, "h": $0.h, "hz": $0.hz, "value": "\($0.w)x\($0.h)@\($0.hz):24", "label": "\($0.w) × \($0.h) · \($0.hz) Hz"] as [String: Any] }
+        displayModes = arr.sorted {
+            let a = ($0["w"] as? Int ?? 0) * ($0["h"] as? Int ?? 0)
+            let b = ($1["w"] as? Int ?? 0) * ($1["h"] as? Int ?? 0)
+            return a > b
+        }
+    }
+
+    // MARK: files / config
+    var configURL: URL { gameDir.appendingPathComponent("config/launcher.json") }
+    var versionURL: URL { gameDir.appendingPathComponent("config/steel_client_version.txt") }
+    var loginScriptURL: URL { gameDir.appendingPathComponent("launch_title.sh") }
+
+    func loadFiles() {
+        if let u = try? String(contentsOf: gameDir.appendingPathComponent("config/steel_username.txt"), encoding: .utf8)
+            .trimmingCharacters(in: .whitespacesAndNewlines), !u.isEmpty { username = u }
+        if let txt = try? String(contentsOf: versionURL, encoding: .utf8) {
+            let lines = txt.split(separator: "\n").map { String($0).trimmingCharacters(in: .whitespacesAndNewlines) }
+            if lines.count > 0, !lines[0].isEmpty { localVersion = lines[0] }
+            if lines.count > 1 { localHash = lines[1] }
+        }
+        // 当前 options.txt 中的全屏分辨率（作为默认值）
+        let opts = readOptions()
+        if let cur = opts["fullscreenResolution"], !cur.isEmpty { fullscreenResolution = cur }
+        // 默认按全屏启动（用户要求可切换全屏分辨率）；仅在启动器设置里显式关闭过才用窗口模式
+        // 启动器自己的设置优先
+        if let data = try? Data(contentsOf: configURL),
+           let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+            if let m = obj["memoryGB"] as? Double { memoryGB = min(16, max(4, Int(m))) }
+            if let m = obj["memoryGB"] as? Int { memoryGB = min(16, max(4, m)) }
+            if let b = obj["useMetal"] as? Bool { useMetal = b }
+            if let b = obj["autoCheck"] as? Bool { autoCheck = b }
+            if let b = obj["fullscreen"] as? Bool { fullscreen = b }
+            if let r = obj["fullscreenResolution"] as? String, !r.isEmpty { fullscreenResolution = r }
+        }
+        // 如果历史分辨率不在当前显示器列表里，回退到最高分辨率
+        if !displayModes.isEmpty && !displayModes.contains(where: { ($0["value"] as? String) == fullscreenResolution }) {
+            if let sameSize = displayModes.first(where: { ($0["value"] as? String)?.hasPrefix(fullscreenResolution.split(separator: "@").first.map(String.init) ?? "___") == true }) {
+                fullscreenResolution = (sameSize["value"] as? String) ?? fullscreenResolution
+            } else {
+                fullscreenResolution = (displayModes.first?["value"] as? String) ?? fullscreenResolution
+            }
+        }
+    }
+
+    private var optionsURL: URL { gameDir.appendingPathComponent("options.txt") }
+
+    private func readOptions() -> [String: String] {
+        var out: [String: String] = [:]
+        if let txt = try? String(contentsOf: optionsURL, encoding: .utf8) {
+            for line in txt.split(separator: "\n", omittingEmptySubsequences: false) {
+                let s = String(line)
+                if let i = s.firstIndex(of: ":") {
+                    let k = String(s[..<i]); let v = String(s[s.index(after: i)...])
+                    if !k.isEmpty && !k.hasPrefix("#") { out[k] = v }
+                }
+            }
+        }
+        return out
+    }
+
+    /// 启动前把全屏分辨率写入 options.txt（游戏运行时不会写，避免覆盖正在运行的设置）。
+    private func applyDisplayOptions() {
+        var txt = (try? String(contentsOf: optionsURL, encoding: .utf8)) ?? ""
+        var lines = txt.components(separatedBy: "\n")
+        var sawFs = false, sawRes = false
+        for i in lines.indices {
+            if lines[i].hasPrefix("fullscreen:") { lines[i] = "fullscreen:" + (fullscreen ? "true" : "false"); sawFs = true }
+            else if lines[i].hasPrefix("fullscreenResolution:") { lines[i] = "fullscreenResolution:" + fullscreenResolution; sawRes = true }
+        }
+        if !sawFs { lines.append("fullscreen:" + (fullscreen ? "true" : "false")) }
+        if !sawRes { lines.append("fullscreenResolution:" + fullscreenResolution) }
+        txt = lines.joined(separator: "\n")
+        try? txt.write(to: optionsURL, atomically: true, encoding: .utf8)
+    }
+
+    func saveConfig() {
+        let obj: [String: Any] = ["memoryGB": memoryGB, "useMetal": useMetal, "autoCheck": autoCheck, "fullscreen": fullscreen, "fullscreenResolution": fullscreenResolution]
+        if let data = try? JSONSerialization.data(withJSONObject: obj, options: [.prettyPrinted]) {
+            try? FileManager.default.createDirectory(at: configURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try? data.write(to: configURL)
+        }
+    }
+
+    // MARK: lifecycle
+    func start() {
+        guard !started else { return }
+        started = true
+        if ProcessInfo.processInfo.environment["STEEL_AUTO_INSTALL"] == "1" && needsInstall {
+            installClient()
+        }
+        detectRunning()
+        refreshOnline()
+        if autoCheck { checkUpdate() }
+        timer = Timer.scheduledTimer(withTimeInterval: 2.0, repeats: true) { [weak self] _ in
+            guard let self else { return }
+            self.detectRunning()
+            self.onlineTick += 1
+            if self.onlineTick % 15 == 0 { self.refreshOnline() }
+        }
+    }
+
+    // MARK: state → JS
+    func stateDict() -> [String: Any] {
+        var d: [String: Any] = [
+            "username": username,
+            "localVersion": localVersion,
+            "localHash": localHash,
+            "remoteVersion": remoteVersion,
+            "remoteHash": remoteHash,
+            "remoteNotes": remoteNotes,
+            "remoteDownload": remoteDownload,
+            "mandatory": mandatory,
+            "updatePhase": updatePhase,
+            "isRunning": isRunning,
+            "externalRunning": externalRunning,
+            "status": status,
+            "memoryGB": memoryGB,
+            "useMetal": useMetal,
+            "autoCheck": autoCheck,
+            "fullscreen": fullscreen,
+            "fullscreenResolution": fullscreenResolution,
+            "displayModes": displayModes,
+            "gameDir": gameDir.path,
+            "launchScript": useMetal ? "launch_title.sh" : "launch_title_apple.sh",
+            "logs": logs,
+            "logCount": logs.count,
+            "launchStartedAt": launchStartedAt ?? 0,
+            "needsInstall": needsInstall,
+            "isInstalling": isInstalling,
+            "managedGameDir": managedGameDir.path,
+            "hasEmbeddedGame": embeddedGameURL != nil
+        ]
+        if let c = onlineCount { d["onlineCount"] = c }
+        if !onlineNames.isEmpty { d["onlineNames"] = onlineNames }
+        if let e = lastError { d["lastError"] = e }
+        return d
+    }
+
+    func pushState(force: Bool = true) {
+        if pushWork != nil, !force { return }
+        let work = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.pushWork = nil
+            guard let data = try? JSONSerialization.data(withJSONObject: self.stateDict()),
+                  let json = String(data: data, encoding: .utf8) else { return }
+            self.webView?.evaluateJavaScript("window.steelNative(\(json));", completionHandler: nil)
+        }
+        pushWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + (force ? 0.0 : 0.18), execute: work)
+    }
+
+    // MARK: actions from JS
+    func handle(_ type: String, _ body: [String: Any]) {
+        switch type {
+        case "ready":
+            start(); pushState()
+        case "launch":
+            launch()
+        case "install":
+            installClient()
+        case "stop":
+            stopGame()
+        case "checkUpdate":
+            checkUpdate()
+        case "refreshOnline":
+            refreshOnline()
+        case "openGameDir":
+            NSWorkspace.shared.open(gameDir)
+        case "openConfigDir":
+            NSWorkspace.shared.open(gameDir.appendingPathComponent("config"))
+        case "openLogsDir":
+            NSWorkspace.shared.open(gameDir.appendingPathComponent("logs"))
+        case "openURL":
+            if let s = body["url"] as? String, let u = URL(string: s) { NSWorkspace.shared.open(u) }
+        case "setConfig":
+            if let m = body["memoryGB"] as? Double { memoryGB = min(16, max(4, Int(m))) }
+            if let b = body["useMetal"] as? Bool { useMetal = b }
+            if let b = body["autoCheck"] as? Bool { autoCheck = b }
+            if let b = body["fullscreen"] as? Bool { fullscreen = b }
+            if let r = body["fullscreenResolution"] as? String, !r.isEmpty { fullscreenResolution = r }
+            saveConfig(); pushState()
+        case "close":
+            NSApp.terminate(nil)
+        case "minimize":
+            window?.miniaturize(nil)
+        case "zoom":
+            window?.zoom(nil)
+        case "dragStart":
+            dragStartMouse = NSEvent.mouseLocation
+            dragStartOrigin = window?.frame.origin ?? .zero
+        case "dragMove":
+            if let w = window {
+                let m = NSEvent.mouseLocation
+                w.setFrameOrigin(NSPoint(x: dragStartOrigin.x + (m.x - dragStartMouse.x), y: dragStartOrigin.y + (m.y - dragStartMouse.y)))
+            }
+        case "dragEnd":
+            break
+        case "clearLogs":
+            logs.removeAll(); pushState()
+        default: break
+        }
+    }
+
+    // MARK: update / online
+    func checkUpdate() {
+        if updatePhase == "checking" { return }
+        updatePhase = "checking"; pushState()
+        get("/api/game/client/version") { [weak self] obj in
+            guard let self else { return }
+            guard let obj, (obj["ok"] as? Bool) != false, let v = obj["version"] as? String else {
+                self.updatePhase = "failed"; self.pushState(); return
+            }
+            self.remoteVersion = v
+            self.remoteHash = (obj["buildHash"] as? String) ?? ""
+            self.remoteNotes = (obj["notes"] as? String) ?? ""
+            self.remoteDownload = (obj["downloadUrl"] as? String) ?? self.remoteDownload
+            self.mandatory = (obj["mandatory"] as? Bool) ?? false
+            let newer = self.isNewer(v, than: self.localVersion)
+            let hashDiff = !self.remoteHash.isEmpty && self.localHash != self.remoteHash
+            self.updatePhase = (newer || hashDiff) ? "available" : "latest"
+            self.pushState()
+        }
+    }
+
+    private func isNewer(_ a: String, than b: String) -> Bool {
+        let pa = a.split(separator: ".").map { Int($0) ?? 0 }
+        let pb = b.split(separator: ".").map { Int($0) ?? 0 }
+        for i in 0..<max(pa.count, pb.count) {
+            let x = i < pa.count ? pa[i] : 0
+            let y = i < pb.count ? pb[i] : 0
+            if x != y { return x > y }
+        }
+        return false
+    }
+
+    func refreshOnline() {
+        get("/api/game/online") { [weak self] obj in
+            guard let self else { return }
+            if let obj, let c = obj["count"] as? Int {
+                self.onlineCount = c
+                if let players = obj["players"] as? [[String: Any]] {
+                    self.onlineNames = players.compactMap { $0["name"] as? String }
+                }
+            } else { self.onlineCount = nil }
+            self.pushState()
+        }
+    }
+
+    private func get(_ path: String, completion: @escaping ([String: Any]?) -> Void) {
+        guard let url = URL(string: "https://frp-net.com:13522" + path) else { completion(nil); return }
+        session.dataTask(with: URLRequest(url: url)) { data, _, _ in
+            var obj: [String: Any]?
+            if let data, let j = try? JSONSerialization.jsonObject(with: data) as? [String: Any] { obj = j }
+            DispatchQueue.main.async { completion(obj) }
+        }.resume()
+    }
+
+    func urlSession(_ session: URLSession, didReceive challenge: URLAuthenticationChallenge,
+                    completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
+        if challenge.protectionSpace.authenticationMethod == NSURLAuthenticationMethodServerTrust,
+           let trust = challenge.protectionSpace.serverTrust {
+            completionHandler(.useCredential, URLCredential(trust: trust))
+        } else { completionHandler(.performDefaultHandling, nil) }
+    }
+
+    // MARK: install embedded client
+    /// 启动器内嵌完整客户端时，把 Contents/Resources/game 复制/更新到可写安装目录（保留存档与账号配置）。
+    func installClient() {
+        guard !isInstalling, let src = embeddedGameURL else { return }
+        isInstalling = true
+        status = "正在安装客户端…"
+        lastError = nil
+        pushState()
+        let dest = managedGameDir
+        let fm = FileManager.default
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            var err: String? = nil
+            do {
+                try fm.createDirectory(at: dest, withIntermediateDirectories: true)
+                let p = Process()
+                p.executableURL = URL(fileURLWithPath: "/usr/bin/rsync")
+                p.arguments = [
+                    "-a", "--delete",
+                    "--exclude", "saves/",
+                    "--exclude", "logs/",
+                    "--exclude", "crash-reports/",
+                    "--exclude", "options.txt",
+                    "--exclude", "config/gzl_remember.txt",
+                    "--exclude", "config/steel_username.txt",
+                    "--exclude", "config/steel_profile.json",
+                    "--exclude", "config/launcher.json",
+                    "--exclude", "config/steel_lineup.txt",
+                    "--exclude", ".DS_Store",
+                    src.path + "/", dest.path + "/"
+                ]
+                let errPipe = Pipe()
+                p.standardError = errPipe
+                p.standardOutput = FileHandle.nullDevice
+                p.standardInput = FileHandle.nullDevice
+                try p.run()
+                p.waitUntilExit()
+                if p.terminationStatus != 0 {
+                    let msg = String(data: errPipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
+                    err = "复制客户端文件失败（\(p.terminationStatus)）\(msg.isEmpty ? "" : "：" + msg.prefix(80))"
+                }
+            } catch {
+                err = error.localizedDescription
+            }
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.isInstalling = false
+                if let err {
+                    self.lastError = "安装失败：" + err
+                    self.status = "客户端安装失败"
+                    self.needsInstall = true
+                    self.pushState()
+                } else {
+                    self.needsInstall = false
+                    self.status = "客户端已安装 / 已更新"
+                    self.loadFiles()
+                    self.pushState()
+                }
+            }
+        }
+    }
+
+    // MARK: launch / stop / detect
+    func launch() {
+        guard !isRunning else { return }
+        if isInstalling { return }
+        if needsInstall {
+            lastError = "客户端尚未安装，请先点击“安装并启动”"
+            status = "需要安装客户端"
+            pushState()
+            return
+        }
+        let script = gameDir.appendingPathComponent(useMetal ? "launch_title.sh" : "launch_title_apple.sh")
+        guard FileManager.default.fileExists(atPath: script.path) else {
+            lastError = "找不到启动脚本：\(script.path)"; status = "启动失败"; pushState(); return
+        }
+        lastError = nil
+        applyDisplayOptions()
+        logs.removeAll()
+        status = "正在启动游戏…"
+        launchStartedAt = Date().timeIntervalSince1970
+        pushState()
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/bin/bash")
+        p.arguments = [script.path]
+        p.currentDirectoryURL = gameDir
+        var env = ProcessInfo.processInfo.environment
+        env["STEEL_XMS"] = "\(memoryGB)G"
+        env["STEEL_XMX"] = "\(memoryGB)G"
+        env["STEEL_LAUNCHER"] = "1"
+        env["PATH"] = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:" + (env["PATH"] ?? "")
+        p.environment = env
+        let pipe = Pipe()
+        p.standardOutput = pipe
+        p.standardError = pipe
+        p.standardInput = FileHandle.nullDevice
+        pipe.fileHandleForReading.readabilityHandler = { [weak self] h in
+            let data = h.availableData
+            if data.isEmpty { h.readabilityHandler = nil; return }
+            if let s = String(data: data, encoding: .utf8) {
+                DispatchQueue.main.async { self?.appendLog(s) }
+            }
+        }
+        p.terminationHandler = { [weak self] proc in
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.process = nil
+                self.isRunning = false
+                self.externalRunning = false
+                self.launchStartedAt = nil
+                if proc.terminationStatus == 0 {
+                    self.status = "游戏已退出"
+                } else {
+                    self.status = "游戏异常退出（退出码 \(proc.terminationStatus)）"
+                    self.lastError = self.status
+                }
+                self.pushState()
+            }
+        }
+        do {
+            try p.run()
+            process = p
+            isRunning = true
+            externalRunning = false
+            appendLog("[steel-launcher] 已启动 · \(useMetal ? "Metal 渲染加速" : "OpenGL 兼容模式") · 内存 \(memoryGB) GB\n")
+            pushState()
+        } catch {
+            lastError = "启动失败：\(error.localizedDescription)"
+            status = "启动失败"
+            pushState()
+        }
+    }
+
+    func stopGame() {
+        if let p = process {
+            status = "正在结束游戏…"; pushState()
+            p.terminate()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { [weak self] in
+                guard let self, let p2 = self.process, p2.isRunning else { return }
+                p2.interrupt()
+            }
+        } else if externalRunning {
+            let p = Process()
+            p.executableURL = URL(fileURLWithPath: "/usr/bin/pkill")
+            p.arguments = ["-f", "cpw.mods.bootstraplauncher.BootstrapLauncher"]
+            try? p.run()
+            status = "正在结束游戏…"; pushState()
+        }
+    }
+
+    func detectRunning() {
+        if process != nil { return }
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/usr/bin/pgrep")
+        p.arguments = ["-f", "cpw.mods.bootstraplauncher.BootstrapLauncher"]
+        let pipe = Pipe()
+        p.standardOutput = pipe
+        p.standardError = FileHandle.nullDevice
+        do {
+            try p.run()
+            p.waitUntilExit()
+            let found = p.terminationStatus == 0
+            DispatchQueue.main.async {
+                if found && !self.isRunning {
+                    self.isRunning = true; self.externalRunning = true; self.status = "游戏正在运行"; self.pushState()
+                } else if !found && self.isRunning && self.externalRunning {
+                    self.isRunning = false; self.externalRunning = false; self.status = "游戏已退出"; self.pushState()
+                }
+            }
+        } catch {}
+    }
+
+    private func appendLog(_ chunk: String) {
+        let clean = chunk.replacingOccurrences(of: "\u{001B}\\[[0-9;?]*[ -/]*[@-~]", with: "", options: .regularExpression)
+        for line in clean.split(separator: "\n", omittingEmptySubsequences: false) {
+            let s = String(line)
+            if s.isEmpty && logs.last == "" { continue }
+            logs.append(s)
+        }
+        if logs.count > 1000 { logs.removeFirst(logs.count - 1000) }
+        pushState(force: false)
+    }
+}
+
+// MARK: - App delegate
+final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler {
+    let bridge = Bridge()
+    var window: NSWindow!
+    var webView: WKWebView!
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        NSApp.setActivationPolicy(.regular)
+        buildMenu()
+        let cfg = WKWebViewConfiguration()
+        cfg.preferences.setValue(true, forKey: "developerExtrasEnabled")
+        cfg.userContentController.add(self, name: "steel")
+        let wv = WKWebView(frame: NSRect(x: 0, y: 0, width: 1120, height: 700), configuration: cfg)
+        wv.setValue(false, forKey: "drawsBackground")
+        wv.wantsLayer = true
+        wv.layer?.cornerRadius = 14
+        wv.layer?.masksToBounds = true
+        wv.autoresizingMask = [.width, .height]
+
+        let win = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1120, height: 700), styleMask: [.borderless], backing: .buffered, defer: false)
+        win.isOpaque = false
+        win.backgroundColor = .clear
+        win.hasShadow = true
+        win.isMovableByWindowBackground = false
+        win.isReleasedWhenClosed = false
+        win.contentView = wv
+        win.center()
+        self.window = win
+        self.webView = wv
+        bridge.window = win
+        bridge.webView = wv
+
+        if let url = Bundle.main.url(forResource: "index", withExtension: "html", subdirectory: "ui") {
+            wv.loadFileURL(url, allowingReadAccessTo: url.deletingLastPathComponent())
+        } else {
+            wv.loadHTMLString("<html><body style='background:#0b1016;color:#fff;font-family:-apple-system'>找不到界面资源</body></html>", baseURL: nil)
+        }
+
+        // 离屏快照模式：--snapshot <png> [--page home|settings|updates]（用于开发预览，不弹前台窗口）
+        if let si = CommandLine.arguments.firstIndex(of: "--snapshot"), si + 1 < CommandLine.arguments.count {
+            let outPath = CommandLine.arguments[si + 1]
+            var page = "home"
+            if let pi = CommandLine.arguments.firstIndex(of: "--page"), pi + 1 < CommandLine.arguments.count { page = CommandLine.arguments[pi + 1] }
+            var clickSel = ""
+            if let ci = CommandLine.arguments.firstIndex(of: "--click"), ci + 1 < CommandLine.arguments.count { clickSel = CommandLine.arguments[ci + 1] }
+            win.orderBack(nil)
+            let mock: [String: Any] = [
+                "username": "Seavont", "localVersion": "1.3.22", "localHash": "6e20aeff41bca2b5c1d19bc1672cca397c279649d0c9788e255649d447a95f24",
+                "remoteVersion": "1.3.22", "remoteNotes": "移除记分条全部光效与击杀边缘闪光；新增玩家载具受伤反馈：按部件总血量掉血/被毁触发半透明红色边缘光+轻微全屏红纱，0.9秒衰减；暂停菜单说明右对齐。\n\n• 设置 / 画面预设 / 按键 / 语言列表改为网页式平滑滚动\n• 加入战役按钮重做，通用按钮悬停加速",
+                "updatePhase": "latest", "isRunning": false, "externalRunning": false, "status": "准备就绪",
+                "memoryGB": 8, "useMetal": true, "autoCheck": true, "onlineCount": 2, "onlineNames": ["Seavont", "GZL_Test"],
+                "fullscreen": true, "fullscreenResolution": "3456x2234@120:24",
+                "displayModes": [["label": "3456 × 2234 · 120 Hz", "value": "3456x2234@120:24"], ["label": "2992 × 1934 · 120 Hz", "value": "2992x1934@120:24"], ["label": "2624 × 1696 · 120 Hz", "value": "2624x1696@120:24"], ["label": "1920 × 1080 · 60 Hz", "value": "1920x1080@60:24"]],
+                "gameDir": "/Users/seavont/Desktop/钢铁战役", "launchScript": "launch_title.sh", "logs": [],
+                "needsInstall": false, "isInstalling": false, "hasEmbeddedGame": true
+            ]
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.1) {
+                if let data = try? JSONSerialization.data(withJSONObject: mock), let json = String(data: data, encoding: .utf8) {
+                    wv.evaluateJavaScript("(function(){var st=document.createElement('style');st.textContent='.page{transition:none!important}.modal{transition:none!important}';document.head.appendChild(st);window.steelNative(\(json));window.gotoPage&&window.gotoPage('" + page + "');setTimeout(function(){var el=document.querySelector('" + clickSel.replacingOccurrences(of: "'", with: "") + "');if(el)el.click();},200);})();", completionHandler: nil)
+                }
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) {
+                let cfg = WKSnapshotConfiguration()
+                cfg.rect = NSRect(x: 0, y: 0, width: 1120, height: 700)
+                wv.takeSnapshot(with: cfg) { image, error in
+                    if let image, let tiff = image.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff), let png = rep.representation(using: .png, properties: [:]) {
+                        try? png.write(to: URL(fileURLWithPath: outPath))
+                    } else {
+                        try? ("snapshot failed: \(error?.localizedDescription ?? "unknown")").write(toFile: outPath + ".err", atomically: true, encoding: .utf8)
+                    }
+                    DispatchQueue.main.async { NSApp.terminate(nil) }
+                }
+            }
+            return
+        }
+
+        win.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+
+    private func buildMenu() {
+        let main = NSMenu()
+        let appItem = NSMenuItem()
+        main.addItem(appItem)
+        let appMenu = NSMenu()
+        appMenu.addItem(withTitle: "关于 钢铁战役启动器", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
+        appMenu.addItem(.separator())
+        appMenu.addItem(withTitle: "隐藏 钢铁战役启动器", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
+        appMenu.addItem(.separator())
+        appMenu.addItem(withTitle: "退出 钢铁战役启动器", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        appItem.submenu = appMenu
+        NSApp.mainMenu = main
+    }
+
+    func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        guard let body = message.body as? [String: Any], let type = body["type"] as? String else { return }
+        DispatchQueue.main.async { self.bridge.handle(type, body) }
+    }
+}
+
+@main
+struct SteelLauncherMain {
+    static func main() {
+        let app = NSApplication.shared
+        let delegate = AppDelegate()
+        app.delegate = delegate
+        app.run()
+    }
+}

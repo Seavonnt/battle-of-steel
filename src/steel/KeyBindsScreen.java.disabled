@@ -1,0 +1,92 @@
+package net.minecraft.client.gui.screens.controls;
+
+import com.mojang.blaze3d.platform.InputConstants;
+import net.minecraft.client.KeyMapping;
+import net.minecraft.client.Options;
+import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.network.chat.Component;
+
+/** 战雷式按键设置：竖排列表，点击一行后按新键重绑。 */
+public class KeyBindsScreen extends Screen {
+    private final Screen parent;
+    private final Options options;
+    public long f_193976_;
+    private KeyMapping listening;
+    private int scroll;
+
+    public KeyBindsScreen(Screen parent, Options options) {
+        super(Component.m_237113_("按键设置"));
+        this.parent = parent;
+        this.options = options;
+    }
+
+    @Override protected void m_7856_() {}
+
+    private KeyMapping[] keys() { return options.f_92056_; }
+
+    @Override
+    public void m_88315_(GuiGraphics gg, int mx, int my, float partial) {
+        int w = f_96543_, h = f_96544_;
+        gg.m_280509_(0, 0, w, h, 0xC8000000);
+        gg.m_280509_(0, 0, w, 36, 0xDD080B0F);
+        gg.m_280509_(0, 34, w, 36, 0xFFC9A227);
+        String title = "按键设置";
+        gg.m_280430_(f_96547_, Component.m_237113_(title), (w - f_96547_.m_92895_(title)) / 2, 12, 0xFFE6E9EC);
+        gg.m_280430_(f_96547_, Component.m_237113_("← 返回"), 16, 12, 0xFFB8C1CB);
+
+        KeyMapping[] all = keys();
+        int rowH = 18, top = 54, rows = Math.max(1, (h - top - 24) / rowH);
+        int maxScroll = Math.max(0, all.length - rows);
+        scroll = Math.max(0, Math.min(scroll, maxScroll));
+        for (int r = 0; r < rows && r + scroll < all.length; r++) {
+            KeyMapping km = all[r + scroll];
+            int y = top + r * rowH;
+            boolean hover = mx >= w / 2 - 220 && mx <= w / 2 + 220 && my >= y - 2 && my <= y + rowH - 2;
+            int color = km == listening ? 0xFFC9A227 : (hover ? 0xFFFFFFFF : 0xFFB8C1CB);
+            String name = net.minecraft.network.chat.Component.m_237115_(km.m_90860_()).getString();
+            String key = km == listening ? "按下新按键..." : km.m_90863_().getString();
+            gg.m_280430_(f_96547_, Component.m_237113_(name), w / 2 - 210, y, color);
+            gg.m_280430_(f_96547_, Component.m_237113_(key), w / 2 + 30, y, color);
+            if (hover) gg.m_280509_(w / 2 - 220, y + rowH - 2, w / 2 + 220, y + rowH - 1, 0x55C9A227);
+        }
+        gg.m_280430_(f_96547_, Component.m_237113_("滚轮翻页 · 点击按键行重绑 · ESC 返回"), 16, h - 18, 0xFF6F7A85);
+    }
+
+    @Override
+    public boolean m_6375_(double mx, double my, int button) {
+        if (button == 0 && mx <= 100 && my <= 36) { f_96541_.m_91152_(parent); return true; }
+        if (button == 0) {
+            KeyMapping[] all = keys();
+            int w = f_96543_, h = f_96544_, rowH = 18, top = 54, rows = Math.max(1, (h - top - 24) / rowH);
+            int idx = (int) ((my - top) / rowH) + scroll;
+            if (mx >= w / 2 - 220 && mx <= w / 2 + 220 && my >= top && idx >= 0 && idx < all.length) {
+                listening = all[idx];
+                return true;
+            }
+        }
+        return super.m_6375_(mx, my, button);
+    }
+
+    @Override
+    public boolean m_7933_(int key, int scan, int mods) {
+        if (listening != null) {
+            if (key == 256) { listening = null; return true; }
+            listening.m_90848_(InputConstants.m_84827_(key, scan));
+            this.f_193976_ = net.minecraft.Util.m_137550_();
+            KeyMapping.m_90829_();
+            listening = null;
+            return true;
+        }
+        if (key == 256) { f_96541_.m_91152_(parent); return true; }
+        return super.m_7933_(key, scan, mods);
+    }
+
+    @Override
+    public boolean m_6050_(double mx, double my, double delta) {
+        scroll -= (int) Math.signum(delta) * 2;
+        return true;
+    }
+
+    @Override public boolean m_7043_() { return false; }
+}

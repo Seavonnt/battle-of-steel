@@ -1,0 +1,7 @@
+Copyright (c) 2026 GZL. All Rights Reserved.
+
+本仓库中 GZL 自有代码（src/、patches/、docs/ 及根目录文档）为专有软件：
+- 未经 GZL 书面许可，不得复制、修改、分发、再许可、出售或用于商业/衍生作品；
+- 公开可见不构成开源许可；本仓库不适用 MIT/Apache/GPL 等开源许可证；
+- third_party/ 下的 WineMetalGL 等第三方组件遵循其各自许可证（见 third_party/winemetalgl/LICENSE 与 LICENSES/）；
+- Minecraft、Forge、YWZJ、RVP、SnAssets、wtarmor、BSL、Optimum Realism、Dramatic Skys 等第三方内容不在本仓库内，其权利归各自所有者。
