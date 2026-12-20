@@ -1,0 +1,174 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>安装钢铁战役</title>
+<style>
+:root{--bg:#05080c;--panel:#0c141d;--line:#2e3b49;--gold:#c9a227;--goldhi:#ffd37a;--text:#e9ecef;--muted:#9aa4ad;--dim:#6b7682;--green:#7fe0a8;--red:#ff6a5a;--cyan:#55d7ff}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%}
+body{background:radial-gradient(700px 420px at 78% 6%,rgba(29,58,85,.5),transparent 70%),linear-gradient(160deg,#0a1119,#04070a 70%);color:var(--text);font-family:-apple-system,"PingFang SC","Microsoft YaHei UI","Helvetica Neue",sans-serif;overflow:hidden;user-select:none;-webkit-font-smoothing:antialiased}
+.bg{position:fixed;inset:0;pointer-events:none;background-image:linear-gradient(rgba(90,168,216,.05) 1px,transparent 1px),linear-gradient(90deg,rgba(90,168,216,.05) 1px,transparent 1px);background-size:64px 64px;mask-image:radial-gradient(600px 400px at 70% 30%,#000,transparent 85%)}
+.wrap{position:relative;height:100vh;padding:26px 32px 22px;display:flex;flex-direction:column}
+.top{display:flex;align-items:center;gap:12px;margin-bottom:20px}
+.logo{width:40px;height:40px;border-radius:10px;background:#2b2312;border:1.4px solid var(--goldhi);display:flex;align-items:center;justify-content:center;font-size:19px;font-weight:800;color:var(--goldhi);box-shadow:0 0 22px rgba(201,162,39,.22)}
+.brand b{font-size:19px;letter-spacing:.02em}
+.brand span{display:block;font-size:7.5px;letter-spacing:.22em;color:var(--gold);font-weight:700;margin-top:2px}
+.top .sp{flex:1}
+.pill{display:inline-flex;align-items:center;gap:7px;height:24px;padding:0 11px;border-radius:12px;border:1px solid rgba(46,59,73,.9);background:rgba(11,19,28,.8);font-size:10.5px;color:var(--muted)}
+.pill i{width:6px;height:6px;border-radius:50%;background:var(--green);box-shadow:0 0 8px var(--green)}
+.card{flex:1;border:1px solid rgba(201,162,39,.38);border-radius:16px;background:linear-gradient(140deg,rgba(16,26,36,.96),rgba(8,13,19,.98));box-shadow:0 18px 50px rgba(0,0,0,.5);padding:24px 28px;display:flex;flex-direction:column;position:relative;overflow:hidden}
+.card::before{content:"";position:absolute;inset:0;background:linear-gradient(120deg,rgba(201,162,39,.08),transparent 38%);pointer-events:none}
+.kicker{display:flex;align-items:center;gap:8px;font-size:10px;font-weight:700;color:var(--goldhi);letter-spacing:.08em;margin-bottom:8px}
+.kicker::before{content:"";width:20px;height:2px;background:var(--goldhi);border-radius:1px}
+h1{font-size:29px;font-weight:800;letter-spacing:-.01em;color:#fff4dc;line-height:1.15}
+.sub{font-size:11.5px;color:var(--muted);margin-top:7px;line-height:1.65}
+.tag{display:inline-block;font-size:9.5px;color:var(--dim);border:1px solid var(--line);border-radius:5px;padding:2px 6px;margin-left:6px;vertical-align:2px}
+.body{flex:1;display:flex;gap:24px;margin-top:18px}
+.left{flex:1;min-width:0}
+.steps{display:grid;gap:7px;margin-top:6px}
+.step{display:flex;align-items:center;gap:9px;font-size:11.5px;color:var(--muted)}
+.step .n{width:20px;height:20px;border-radius:50%;border:1px solid var(--line);display:flex;align-items:center;justify-content:center;font-size:9px;color:var(--dim);flex:none}
+.step.on{color:var(--text)} .step.on .n{border-color:var(--gold);color:var(--goldhi);background:rgba(201,162,39,.12)}
+.step.done .n{border-color:rgba(127,224,168,.5);color:var(--green);background:rgba(127,224,168,.1)}
+.step small{display:block;font-size:9.5px;color:var(--dim);line-height:1.5;margin-top:1px}
+.art{width:240px;flex:none;position:relative;display:flex;align-items:center;justify-content:center}
+.ring{position:absolute;width:210px;height:210px;border-radius:50%;border:1px dashed rgba(201,162,39,.35);animation:spin 18s linear infinite}
+.ring.r2{width:160px;height:160px;border-color:rgba(85,215,255,.22);animation-duration:12s;animation-direction:reverse}
+@keyframes spin{to{transform:rotate(360deg)}}
+.tank{width:190px;height:150px;filter:drop-shadow(0 10px 18px rgba(0,0,0,.6))}
+.statusbox{margin-top:12px;border:1px solid rgba(46,59,73,.85);background:rgba(7,12,18,.65);border-radius:11px;padding:11px 13px}
+.srow{display:flex;align-items:baseline;gap:8px}
+#status{font-size:12px;font-weight:700;color:var(--text)}
+#detail{font-size:10px;color:var(--dim);margin-top:3px;line-height:1.55}
+.bar{height:7px;border-radius:4px;background:#12202c;border:1px solid rgba(201,162,39,.22);overflow:hidden;margin-top:9px;position:relative}
+.bar>i{display:block;height:100%;width:0%;background:linear-gradient(90deg,#8b6b12,#ffd37a,#ffe9b8);border-radius:4px;transition:width .3s ease;box-shadow:0 0 12px rgba(255,211,122,.5)}
+.bar.indeterminate>i{width:38%!important;animation:ind 1.3s ease-in-out infinite}
+@keyframes ind{0%{transform:translateX(-110%)}100%{transform:translateX(300%)}}
+.err{margin-top:10px;border:1px solid rgba(255,106,90,.4);background:rgba(226,74,59,.1);border-radius:9px;padding:8px 10px;font-size:10.5px;color:#ffb3a8;overflow-wrap:anywhere;display:none}
+.err.show{display:block}
+.foot{display:flex;align-items:center;gap:10px;margin-top:16px}
+.btn{height:38px;padding:0 20px;border-radius:9px;border:1px solid var(--line);background:#162330;color:var(--muted);font-size:12px;font-weight:600;cursor:pointer;transition:.16s;font-family:inherit}
+.btn:hover{color:#fff;border-color:var(--gold);background:#1e2f40}
+.btn.primary{border-color:var(--gold);background:linear-gradient(180deg,#e04a34,#8e1d16);color:#fff8ec;font-size:13.5px;font-weight:700;min-width:150px;box-shadow:0 6px 20px rgba(200,50,35,.35)}
+.btn.primary:hover{background:linear-gradient(180deg,#ff6d4e,#a52a1c);border-color:var(--goldhi)}
+.btn.primary:disabled{opacity:.55;cursor:default;filter:grayscale(.4)}
+.btn.ghost{background:transparent;border-color:transparent;color:var(--dim);padding:0 8px}
+.btn.ghost:hover{color:var(--goldhi);background:transparent;border-color:transparent}
+.sp{flex:1}
+.footnote{font-size:9.5px;color:var(--dim);line-height:1.6;margin-top:10px;text-align:center}
+.footnote a{color:var(--goldhi);text-decoration:none;border-bottom:1px dashed rgba(255,211,122,.35)}
+.footnote code{font-family:ui-monospace,Menlo,monospace;font-size:9px;color:var(--cyan)}
+.done .ring{border-color:rgba(127,224,168,.5)}
+.hide{display:none!important}
+</style>
+</head>
+<body>
+<div class="bg"></div>
+<div class="wrap">
+  <div class="top">
+    <div class="logo">盾</div>
+    <div class="brand"><b>钢铁战役</b><span>BATTLE OF STEEL · INSTALLER</span></div>
+    <div class="sp"></div>
+    <span class="pill"><i></i>安装器 · v<span id="ver">1.3.23</span></span>
+  </div>
+  <div class="card">
+    <div class="kicker">MACOS 安装程序 · APPLE SILICON</div>
+    <h1>安装钢铁战役</h1>
+    <div class="sub">下载并安装 <b style="color:#e9ecef">钢铁战役启动器.app</b>（内含完整游戏与运行环境）；安装后首次打开启动器，会把游戏安装到用户目录，可在“启动设置”里更改安装位置。</div>
+    <div class="body">
+      <div class="left">
+        <div class="steps">
+          <div class="step" data-step="1"><span class="n">1</span><span>下载游戏包<small>约 3.5 GB（GitHub Releases 分卷自动合并）</small></span></div>
+          <div class="step" data-step="2"><span class="n">2</span><span>校验 SHA256 并解压<small>解压后约 5.2 GB，请预留约 14 GB 空闲空间</small></span></div>
+          <div class="step" data-step="3"><span class="n">3</span><span>安装到 Applications<small>保留原有存档、配置与账号记录；可覆盖升级</small></span></div>
+        </div>
+        <div class="statusbox">
+          <div class="srow"><span id="status">准备安装</span></div>
+          <div id="detail">点击“安装”开始下载。</div>
+          <div class="bar" id="bar"><i id="fill"></i></div>
+        </div>
+        <div class="err" id="err"></div>
+      </div>
+      <div class="art">
+        <div class="ring"></div><div class="ring r2"></div>
+        <svg class="tank" viewBox="0 0 340 240" aria-hidden="true">
+          <ellipse cx="170" cy="207" rx="118" ry="11" fill="rgba(0,0,0,.45)"/>
+          <rect x="44" y="160" width="260" height="38" rx="18" fill="#2a3239" stroke="#5d6872"/>
+          <g fill="#2c3238" stroke="#5d6872"><circle cx="70" cy="179" r="12"/><circle cx="112" cy="179" r="12"/><circle cx="154" cy="179" r="12"/><circle cx="196" cy="179" r="12"/><circle cx="238" cy="179" r="12"/><circle cx="280" cy="179" r="12"/></g>
+          <g fill="none" stroke="#c9a227" stroke-width="2"><circle cx="70" cy="179" r="5"/><circle cx="154" cy="179" r="5"/><circle cx="238" cy="179" r="5"/></g>
+          <polygon points="52,160 302,160 294,126 68,126" fill="#3d4636" stroke="#8b977a"/>
+          <polygon points="68,126 294,126 282,100 84,100" fill="#4e5a44" stroke="#b7c4a2"/>
+          <g fill="#4c563f" stroke="#87936e"><rect x="88" y="132" width="24" height="16" rx="3"/><rect x="118" y="132" width="24" height="16" rx="3"/><rect x="148" y="132" width="24" height="16" rx="3"/><rect x="178" y="132" width="24" height="16" rx="3"/><rect x="208" y="132" width="24" height="16" rx="3"/><rect x="238" y="132" width="24" height="16" rx="3"/></g>
+          <circle cx="70" cy="116" r="7" fill="#ffe9a8" opacity=".9"/>
+          <rect x="132" y="68" width="118" height="34" rx="14" fill="#4f5946" stroke="#b3c09c"/>
+          <rect x="150" y="52" width="38" height="17" rx="7" fill="#69775a" stroke="#c9a227"/>
+          <rect x="156" y="44" width="26" height="10" rx="4" fill="#3a4334"/>
+          <line x1="166" y1="44" x2="160" y2="16" stroke="#c9d3b8" stroke-width="1.6"/><circle cx="159" cy="12" r="4" fill="#ffd37a"/>
+          <rect x="246" y="80" width="96" height="9" rx="4" fill="#98a585"/>
+          <rect x="252" y="77" width="5" height="15" fill="#2b3226"/><rect x="272" y="77" width="5" height="15" fill="#2b3226"/><rect x="292" y="77" width="5" height="15" fill="#2b3226"/>
+          <rect x="338" y="76" width="18" height="17" rx="4" fill="#262c23" stroke="#c9a227"/>
+        </svg>
+      </div>
+    </div>
+    <div class="foot">
+      <button class="btn primary" id="btn-install">安装</button>
+      <button class="btn hide" id="btn-open">打开启动器</button>
+      <button class="btn hide" id="btn-retry">重试</button>
+      <button class="btn hide" id="btn-cancel">取消</button>
+      <div class="sp"></div>
+      <button class="btn ghost" id="btn-release">查看 Release 页面</button>
+    </div>
+    <div class="footnote">安装包本身很小（约 1 MB），首次安装需联网下载约 3.5 GB；如 GitHub 访问困难请先开启系统代理。<br>完整离线包（分卷）与校验文件也在 <a href="#" id="link-release">GitHub Releases</a>；安装后游戏数据在 <code>~/Library/Application Support/GZL/BattleOfSteel</code>，可更改。</div>
+  </div>
+</div>
+<script>
+const bridge = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.steelInstaller;
+function send(type, extra){ try { if (bridge) bridge.postMessage(Object.assign({type}, extra||{})); } catch(e){} }
+let S = { version:"1.3.23", phase:"idle", progress:0, status:"准备安装", detail:"", installedPath:"", existingPath:"", hasExisting:false, freeGB:0, downloadedGB:0, totalGB:0, speedMB:0, releasePage:"", isRunning:false, testMode:false, appsDir:"/Applications" };
+const $ = s => document.querySelector(s);
+const steps = [1,2,3];
+function setStep(n, state){ const el = document.querySelector('.step[data-step="'+n+'"]'); if(!el) return; el.classList.toggle('on', state==='on'); el.classList.toggle('done', state==='done'); }
+function render(){
+  const p = S.phase || 'idle';
+  $("#ver").textContent = S.version || '';
+  $("#status").textContent = S.status || '准备安装';
+  $("#detail").textContent = S.detail || '';
+  const fill = $("#fill"), bar = $("#bar");
+  let pct = Math.max(0, Math.min(100, (S.progress||0)*100));
+  fill.style.width = pct.toFixed(1) + '%';
+  bar.classList.toggle('indeterminate', p === 'extracting' || p === 'installing' || p === 'verifying');
+  const err = $("#err");
+  if (S.error) { err.textContent = S.error; err.classList.add('show'); } else { err.classList.remove('show'); }
+  $("#btn-install").classList.toggle('hide', !(p === 'idle' || p === 'cancelled' || p === 'done' || p === 'failed'));
+  $("#btn-open").classList.toggle('hide', p !== 'done');
+  $("#btn-retry").classList.toggle('hide', p !== 'failed' && p !== 'cancelled');
+  $("#btn-cancel").classList.toggle('hide', !(p === 'downloading' || p === 'verifying' || p === 'extracting' || p === 'installing'));
+  const inst = $("#btn-install");
+  inst.disabled = false;
+  inst.textContent = S.hasExisting ? '重新安装 / 更新' : '安装';
+  if (p === 'downloading') { setStep(1,'on'); setStep(2,''); setStep(3,''); }
+  else if (p === 'verifying' || p === 'extracting') { setStep(1,'done'); setStep(2,'on'); setStep(3,''); }
+  else if (p === 'installing') { setStep(1,'done'); setStep(2,'done'); setStep(3,'on'); }
+  else if (p === 'done') { setStep(1,'done'); setStep(2,'done'); setStep(3,'done'); }
+  else { setStep(1,'on'); setStep(2,''); setStep(3,''); }
+  if (p === 'idle' && S.hasExisting) {
+    $("#detail").textContent = '检测到已安装：' + (S.existingPath || '') + (S.existingVersion ? '（游戏版本 v' + S.existingVersion + '）' : '') + '。可直接打开，或重新安装/更新（会保留游戏存档与配置）。';
+    $("#btn-open").classList.remove('hide');
+  }
+  if (p === 'done' && S.installedPath) {
+    $("#detail").textContent = '已安装到 ' + S.installedPath + '；首次打开启动器会把游戏安装到用户目录，可在“启动设置”更改安装路径。';
+  }
+}
+window.steelInstaller = function(state){ if(!state || typeof state !== 'object') return; S = Object.assign(S, state); render(); };
+$("#btn-install").addEventListener("click", () => send("install"));
+$("#btn-retry").addEventListener("click", () => send("install"));
+$("#btn-cancel").addEventListener("click", () => send("cancel"));
+$("#btn-open").addEventListener("click", () => { if (S.phase === 'done') send("openInstalled"); else send("openExisting"); });
+$("#btn-release").addEventListener("click", () => send("openRelease"));
+$("#link-release").addEventListener("click", (e) => { e.preventDefault(); send("openRelease"); });
+send("ready");
+</script>
+</body>
+</html>
