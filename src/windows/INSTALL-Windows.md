@@ -8,6 +8,7 @@
 
 - `BattleOfSteel-windows-v1.3.23.zip.partaa`
 - `BattleOfSteel-windows-v1.3.23.zip.partab`
+- `BattleOfSteel-windows-v1.3.23.zip.partac`
 - `merge_and_unzip.bat`
 - `README-Windows.txt`、`SHA256SUMS-windows.txt`
 
@@ -16,7 +17,7 @@
 1. 双击 `merge_and_unzip.bat`（或在 cmd 里手动合并）：
 
 ```bat
-copy /b BattleOfSteel-windows-v1.3.23.zip.partaa + BattleOfSteel-windows-v1.3.23.zip.partab BattleOfSteel-windows-v1.3.23.zip
+copy /b BattleOfSteel-windows-v1.3.23.zip.partaa + BattleOfSteel-windows-v1.3.23.zip.partab + BattleOfSteel-windows-v1.3.23.zip.partac BattleOfSteel-windows-v1.3.23.zip
 ```
 
    然后用 7-Zip / WinRAR / Bandizip 解压 `BattleOfSteel-windows-v1.3.23.zip`，得到 `钢铁战役` 文件夹。
