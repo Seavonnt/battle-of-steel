@@ -7,6 +7,7 @@
 - 自有补丁工具：`patches/`（`Patch*.java`、构建/导入参考脚本）
 - 启动器游戏安装路径：macOS 完整包可在“启动设置”更改/恢复安装目录（迁移现有游戏；默认 `~/Library/Application Support/GZL/BattleOfSteel`）；实现见 `src/launcher/LauncherApp.swift` 的 `chooseInstallPath/applyInstallPath` 与 `src/launcher/ui/index.html`
 - macOS 在线安装器：`src/installer/`（小体积 DMG；自动下载 Release 分卷并安装 `钢铁战役启动器.app`；`build.sh` 构建）
+- Windows 在线安装器：`src/win-installer/`（`SteelWinInstaller.java`，Swing 安装器；下载 Release 分卷 → 校验 → 解压 → 安装到目录；`安装钢铁战役.bat` 启动；安装器 zip 含内置 JRE）
 - Windows 启动脚本与启动器：`src/windows/`（`launch.ps1`、`启动钢铁战役.bat`、`direct_start.bat`、`README-Windows.txt`）与 `src/launcher-win/`（`SteelLauncher.java`，Java Swing 启动器，`SteelLauncher.jar` 由 `build.sh` 构建）
 - 第三方渲染层：`third_party/winemetalgl/`（WineMetalGL，LGPL-3.0-or-later，按其许可证要求附带源码；其中 `Game Specific Patched Files/Minecraft (Java Edition)/` 是 WineMetalGL 上游的 Minecraft 粘合层，不是 Minecraft 本体源码）
 
